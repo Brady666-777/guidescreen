@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GuideScreen</title><link rel="stylesheet" href="panel.css"></head>
+<body><main>
+<header><h1>GuideScreen<span class="badge">Prototype</span></h1><p>Say your goal → Hear a summary → Choose a next step</p></header>
+<section class="speech-controls" aria-label="Reading controls">
+<label class="check"><input id="auto-read" type="checkbox" checked>Read summaries and suggestions aloud</label>
+<div class="row"><button id="read-again">Read again</button><button id="pause-read">Pause reading</button><button id="stop-read">Stop reading</button></div>
+<p id="speech-state" class="muted" aria-live="off">Ready. Ctrl+Space pauses reading. Esc stops pending tasks.</p></section>
+<form id="goal-form"><label for="goal">Search terms or an optional question about this page</label><textarea id="goal" rows="3" maxlength="2000" placeholder="Leave blank to summarize this page. Enter search terms to search the web."></textarea>
+<div class="row"><button type="button" id="voice" class="primary">Speak a goal or command</button><button type="button" id="prepare-search" aria-keyshortcuts="Control+Enter">Search the web (Ctrl+Enter)</button><button type="submit" id="analyze">Analyze this page</button></div>
+<p class="muted">Press the speech button, then say your goal, “choose one”, “confirm”, or “repeat”. The microphone listens for one phrase at a time.</p></form>
+<section id="search-proposal" hidden aria-labelledby="search-title"><h2 id="search-title">Confirm search</h2><p>Search Google in this tab for:</p><p id="search-query"></p>
+<label class="check"><input type="checkbox" id="search-analyze" checked>Analyze results when loaded (AI mode sends the page and goal to the model)</label>
+<p class="muted">Allow access to Google when prompted. Enable browsing access in settings to read other websites.</p>
+<div class="row"><button id="confirm-search" class="primary" aria-keyshortcuts="Control+Enter">Confirm search (Ctrl+Enter)</button><button id="cancel-search">Cancel search</button></div></section>
+<p class="notice">Analysis sends page text, control labels, and your goal to your configured AI service.</p>
+<section aria-labelledby="status-title"><h2 id="status-title">Status</h2><p id="status" role="status" aria-live="polite" aria-atomic="true">Search the web or analyze the current page.</p><p id="context" class="muted"></p></section>
+<section aria-labelledby="summary-title"><h2 id="summary-title">Summary and answer</h2><p id="overview" style="white-space:pre-wrap">Your AI summary will appear here.</p></section>
+<section aria-labelledby="choices-title"><h2 id="choices-title">Next steps</h2><p class="muted">Use Tab or arrow keys to highlight a target on the page. Press Enter to select it, then confirm to act. Highlighting does not click.</p><div id="choices" class="choices"></div></section>
+<section id="proposal" hidden aria-labelledby="proposal-title"><h2 id="proposal-title">Selected step</h2><p id="explanation"></p><p id="target"></p>
+<div id="reading" hidden><p id="reading-source" class="notice"></p><div id="reading-text" tabindex="0" aria-label="Extracted page content" style="white-space:pre-wrap;overflow-wrap:anywhere"></div><h3>Links in this overview</h3><div id="reading-links" class="choices"></div></div>
+<div class="row"><button id="focus">Focus this target</button><button id="click" class="primary">Confirm this step</button><button id="cancel">Cancel step</button></div></section>
+<section><div class="row"><button id="refresh">Check the page again</button><button id="repeat">Repeat status</button><button id="stop">Stop</button></div></section>
+<details id="setup"><summary>Setup and preferences</summary>
+<section aria-labelledby="access-title"><h2 id="access-title">Browsing access</h2><p>Allow ordinary websites once to continue across sites. Pages are read when you analyze or confirm a step. Browser settings and internal pages are not supported.</p><div class="row"><button id="grant-browsing">Allow ordinary websites</button><button id="revoke-browsing">Remove browsing access</button></div><p id="access-status" role="status" aria-live="polite"></p></section>
+<details><summary>Connection and voice settings</summary>
+<label for="speech-rate">Reading speed</label><select id="speech-rate"><option value="0.8">Slow</option><option value="1" selected>Normal</option><option value="1.2">Faster</option><option value="1.5">Fast</option></select>
+<label class="check"><input id="continue-reading" type="checkbox" checked>Automatically summarize changed pages after a confirmed step (sends new content in AI mode)</label>
+<p>Turn off automatic reading when using NVDA to avoid overlapping speech. Speech recognition may use an online browser service.</p>
+<label for="mode">Mode</label><select id="mode"><option value="api">AI (configured model)</option><option value="demo">Local demo (keyword matching)</option></select>
+<label for="token">Local connection code</label><input id="token" type="password" autocomplete="off" placeholder="Shown when the service starts; not your API key">
+<label class="check"><input type="checkbox" id="screenshot">Include an optional screenshot (requires vision and a toolbar click on this page; uses text only if capture fails)</label>
+<label for="language">Language for this test version</label><select id="language"><option value="en-US">English (US)</option></select>
+<p>AI answers, voice input, and read-aloud output use English. API keys and model names stay in the local .env file.</p></details></details>
+<details><summary>Research session log</summary><p>Records timing and actions, not page content, goals, or screenshots. Task success still requires manual review.</p><button id="export">Export log</button><button id="clear">Clear log</button></details>
+<footer>Alt+Shift+G opens GuideScreen. Keyboard focus differs from a screen reader’s reading cursor.</footer>
+</main><script type="module" src="panel.js"></script></body></html>

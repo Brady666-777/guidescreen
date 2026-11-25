@@ -145,7 +145,7 @@ function choose(option) {
     }
   }
   $('proposal').hidden = false;
-  (region?$('reading-text'):$('focus')).focus();
+  (region?$('reading-text'):$('click')).focus();
   say(region?`${region.label}。${region.text}`:`Selected: ${option.label || selected.name}。${option.reason}. Press Confirm, or press Speak and say confirm. Say cancel to stop.`);
   record('option_selected');
 }
@@ -182,7 +182,7 @@ function render(plan) {
   }
   if (!options.length) status('No reliable next step found. Change your goal or navigate the original page.');
   const next=options.slice(0,3).map((o,i)=>`${i+1}，${o.label || results.find(r=>r.targetId===o.targetId)?.title || snapshot.elements.find(e=>e.id===o.targetId).name}`).join('。');
-  spokenPlan=`${plan.summary}\n${next?`Next steps: ${next}。${options.length>3?'More options are listed below. ':''}Press Speak and say choose one, or use Tab and Enter.`:'No further action is needed.'}`;
+  spokenPlan=`${plan.summary}\n${next?`Next steps: ${next}。${options.length>3?'More options are listed below. ':''}Press Speak and say choose one. In the suggestions, Tab cycles forward, Shift+Tab cycles back, Enter selects, and Escape leaves the list.`:'No further action is needed.'}`;
   say(spokenPlan);
 }
 async function analyze({allowScreenshot=true}={}) {
@@ -277,14 +277,26 @@ $('cancel-search').addEventListener('click',()=>{revision++;controller?.abort();
 $('refresh').addEventListener('click',analyze);
 $('focus').addEventListener('click',()=>act('focus'));
 $('click').addEventListener('click',()=>act('click'));
-$('cancel').addEventListener('click',()=>{clearProposal();status('Step cancelled.');});
+$('cancel').addEventListener('click',()=>{
+  const button=[...$('choices').querySelectorAll('button')].find(b=>b.dataset.targetId===selected?.id);
+  clearProposal();status('Step cancelled.');
+  (button || $('refresh')).focus();
+});
 $('stop').addEventListener('click',stop);
 $('repeat').addEventListener('click',()=>{const text=$('status').textContent;$('status').textContent='';setTimeout(()=>status(text),80);});
 $('choices').addEventListener('keydown',e=>{
-  if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
-  const buttons=[...$('choices').querySelectorAll('button')], index=buttons.indexOf(document.activeElement);
-  if(!buttons.length)return;e.preventDefault();
-  buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:(index+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus();
+  if(e.isComposing || e.ctrlKey || e.altKey || e.metaKey)return;
+  // The cycle is limited to suggestions, with an explicit keyboard exit.
+  // Escape must not bubble to the global handler and erase the user's plan.
+  if(e.key==='Escape'){
+    e.preventDefault();e.stopPropagation();reader.stop();recognition?.abort();
+    $('refresh').focus();return;
+  }
+  if(!['Tab','ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+  const buttons=[...$('choices').querySelectorAll('button:not(:disabled)')], index=buttons.indexOf(document.activeElement);
+  if(!buttons.length || index<0)return;e.preventDefault();
+  const forward=e.key==='ArrowDown' || (e.key==='Tab' && !e.shiftKey);
+  buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:(index+(forward?1:-1)+buttons.length)%buttons.length].focus();
 });
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape')stop();
@@ -300,7 +312,7 @@ for(const id of ['mode','token','screenshot','language']) {
   $(id).addEventListener('change',async()=>{
     stop();
     await chrome.storage.local.set({mode:$('mode').value,screenshot:$('screenshot').checked,language:$('language').value});
-    await chrome.storage.session.set({token:$('token').value});
+    await chrome.storage.local.set({token:$('token').value.trim()});
   });
 }
 chrome.tabs.onActivated.addListener(()=>{stop();snapshot=null;boundTab=null;$('overview').textContent='The tab changed. Analyze the page again.';});
@@ -315,12 +327,17 @@ $('clear').addEventListener('click',()=>{events.length=0;status('Session log cle
 window.addEventListener('pagehide',()=>{if(boundTab)chrome.tabs.sendMessage(boundTab,{scope:'guidescreen',kind:'clear-highlight'},{frameId:0}).catch(()=>{});});
 window.addEventListener('pagehide',()=>{reader.stop();recognition?.abort();});
 const SpeechRecognition=window.SpeechRecognition || window.webkitSpeechRecognition;
+$('microphone-setup').addEventListener('click',async()=>{
+  try{await chrome.tabs.create({url:chrome.runtime.getURL('microphone.html')});}
+  catch{status('Could not open microphone setup. Reopen GuideScreen and try again.');}
+});
 if(!SpeechRecognition){$('voice').disabled=true;$('voice').textContent='Speech input is unavailable';}
 else $('voice').addEventListener('click',()=>{
   if(recognition){recognition.stop();return;}
   reader.pause();
   recognition=new SpeechRecognition();recognition.lang=$('language').value;recognition.interimResults=false;
   const session=recognition,run=revision;
+  recognition.onstart=()=>{if(recognition===session && run===revision)$('microphone-setup').hidden=true;};
   recognition.onresult=e=>{
     if(recognition!==session || run!==revision)return;
     const command=voiceCommand(e.results[0][0].transcript);
@@ -343,8 +360,23 @@ else $('voice').addEventListener('click',()=>{
     if(command.kind==='analyze'){analyze();return;}
     $('goal').value=command.text;$('goal').dispatchEvent(new Event('input'));prepareSearch();
   };
-  recognition.onerror=e=>status(`Speech input unavailable (${e.error}). Please type instead.`);
-  recognition.onend=()=>{if(recognition===session)recognition=null;$('voice').textContent='Speak a goal or command';};
+  recognition.onerror=e=>{
+    if(recognition!==session || run!==revision || e.error==='aborted')return;
+    if(e.error==='not-allowed')$('microphone-setup').hidden=false;
+    const errors={
+      'not-allowed':'Microphone access was not allowed. Select Enable microphone, allow access in the setup tab, then return here and press Speak.',
+      'audio-capture':'Chrome could not access your microphone. Check your microphone connection and Windows microphone settings, then try again.',
+      'no-speech':'No speech was detected. Press Speak and say one phrase near your microphone.',
+      'network':'The browser speech service could not connect. Check your internet connection and try again. You can also type your goal.',
+      'service-not-allowed':'Chrome has blocked its speech recognition service. Check browser or organization restrictions, or type your goal.'
+    };
+    status(errors[e.error] || `Speech input unavailable (${e.error}). Please type instead.`);
+  };
+  recognition.onend=()=>{
+    if(recognition && recognition!==session)return;
+    if(recognition===session)recognition=null;
+    $('voice').textContent='Speak a goal or command';
+  };
   try{recognition.start();$('voice').textContent='Finish speaking';$('status').textContent='Listening. Say one phrase.';}catch{recognition=null;status('Could not start speech input. Please type instead.');}
 });
 const settings=await chrome.storage.local.get(['mode','screenshot','language','autoRead','speechRate','continueReading']);
@@ -357,4 +389,8 @@ if(settings.mode)$('mode').value=settings.mode;
 $('language').value='en-US';
 await chrome.storage.local.set({language:'en-US'});
 $('screenshot').checked=!!settings.screenshot;
-$('token').value=(await chrome.storage.session.get('token')).token || '';
+// Preserve an existing session code when upgrading to persistent pairing.
+const savedConnection=await chrome.storage.local.get('token');
+const connectionCode=savedConnection.token ?? (await chrome.storage.session.get('token')).token ?? '';
+$('token').value=connectionCode;
+if(savedConnection.token===undefined && connectionCode)await chrome.storage.local.set({token:connectionCode});

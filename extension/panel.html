@@ -8,6 +8,7 @@
 <p id="speech-state" class="muted" aria-live="off">Ready. Ctrl+Space pauses reading. Esc stops pending tasks.</p></section>
 <form id="goal-form"><label for="goal">Search terms or an optional question about this page</label><textarea id="goal" rows="3" maxlength="2000" placeholder="Leave blank to summarize this page. Enter search terms to search the web."></textarea>
 <div class="row"><button type="button" id="voice" class="primary">Speak a goal or command</button><button type="button" id="prepare-search" aria-keyshortcuts="Control+Enter">Search the web (Ctrl+Enter)</button><button type="submit" id="analyze">Analyze this page</button></div>
+<button type="button" id="microphone-setup" hidden>Enable microphone</button>
 <p class="muted">Press the speech button, then say your goal, “choose one”, “confirm”, or “repeat”. The microphone listens for one phrase at a time.</p></form>
 <section id="search-proposal" hidden aria-labelledby="search-title"><h2 id="search-title">Confirm search</h2><p>Search Google in this tab for:</p><p id="search-query"></p>
 <label class="check"><input type="checkbox" id="search-analyze" checked>Analyze results when loaded (AI mode sends the page and goal to the model)</label>
@@ -16,7 +17,7 @@
 <p class="notice">Analysis sends page text, control labels, and your goal to your configured AI service.</p>
 <section aria-labelledby="status-title"><h2 id="status-title">Status</h2><p id="status" role="status" aria-live="polite" aria-atomic="true">Search the web or analyze the current page.</p><p id="context" class="muted"></p></section>
 <section aria-labelledby="summary-title"><h2 id="summary-title">Summary and answer</h2><p id="overview" style="white-space:pre-wrap">Your AI summary will appear here.</p></section>
-<section aria-labelledby="choices-title"><h2 id="choices-title">Next steps</h2><p class="muted">Use Tab or arrow keys to highlight a target on the page. Press Enter to select it, then confirm to act. Highlighting does not click.</p><div id="choices" class="choices"></div></section>
+<section aria-labelledby="choices-title"><h2 id="choices-title">Next steps</h2><p id="choices-help" class="muted">Within suggestions, Tab or Down Arrow moves to the next option; Shift+Tab or Up Arrow moves back. The list wraps. Enter selects; then confirm to act. Escape leaves the list for “Check the page again”. Highlighting does not click or move focus to the webpage.</p><div id="choices" class="choices" role="group" aria-labelledby="choices-title" aria-describedby="choices-help"></div></section>
 <section id="proposal" hidden aria-labelledby="proposal-title"><h2 id="proposal-title">Selected step</h2><p id="explanation"></p><p id="target"></p>
 <div id="reading" hidden><p id="reading-source" class="notice"></p><div id="reading-text" tabindex="0" aria-label="Extracted page content" style="white-space:pre-wrap;overflow-wrap:anywhere"></div><h3>Links in this overview</h3><div id="reading-links" class="choices"></div></div>
 <div class="row"><button id="focus">Focus this target</button><button id="click" class="primary">Confirm this step</button><button id="cancel">Cancel step</button></div></section>
@@ -28,7 +29,8 @@
 <label class="check"><input id="continue-reading" type="checkbox" checked>Automatically summarize changed pages after a confirmed step (sends new content in AI mode)</label>
 <p>Turn off automatic reading when using NVDA to avoid overlapping speech. Speech recognition may use an online browser service.</p>
 <label for="mode">Mode</label><select id="mode"><option value="api">AI (configured model)</option><option value="demo">Local demo (keyword matching)</option></select>
-<label for="token">Local connection code</label><input id="token" type="password" autocomplete="off" placeholder="Shown when the service starts; not your API key">
+<label for="token">Local connection code</label><input id="token" type="password" autocomplete="off" placeholder="Enter once; saved on this device. Not your API key.">
+<p>The connection code is remembered across browser and service restarts. The local service must still be running.</p>
 <label class="check"><input type="checkbox" id="screenshot">Include an optional screenshot (requires vision and a toolbar click on this page; uses text only if capture fails)</label>
 <label for="language">Language for this test version</label><select id="language"><option value="en-US">English (US)</option></select>
 <p>AI answers, voice input, and read-aloud output use English. API keys and model names stay in the local .env file.</p></details></details>

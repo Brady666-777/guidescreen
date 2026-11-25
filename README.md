@@ -14,7 +14,7 @@
    - `GUIDESCREEN_EXTENSION_ID`：步骤 1 的扩展 ID。
    - `GUIDESCREEN_VISION=true`：仅在模型支持图片时启用；面板中还需主动勾选截图。
 3. 在本项目文件夹打开终端，运行 `npm start`。
-4. 复制终端显示的**本机服务连接码**到扩展的“连接与输入设置”。服务重启会生成新码。这个码不是 API Key。
+4. 复制终端显示的**本机服务连接码**到扩展的“连接与输入设置”。连接码会保存在本机，服务和浏览器重启后仍可使用。这个码不是 API Key。
 5. 在 Chrome 点击扩展图标或按 **Alt+Shift+G**，输入“SFU 图书馆开放时间”，点击 **搜索网络…**。新标签页也可发起搜索，无需读取它的内容。
 6. 核对查询词后点 **确认搜索**。默认在当前标签页打开 Google 并分析结果；首次会请求读取 `www.google.com` 的可选权限。拒绝权限不会导航，可取消勾选自动分析后重试搜索。
 7. 用 Tab 或方向键浏览候选项。Enter 选择候选项后，再选择“定位到该控件”或“确认：仅点击这个控件”。打开新网站后，点击工具栏的扩展图标授权该站点，再点 **分析当前页面**。
@@ -22,7 +22,7 @@
 
 未配置 AI 时，可在面板切换“本地演示”，用关键词匹配测试交互；它不是模型推理，也不能回答开放式问题。演示网页由同一个本机服务提供，启动服务不要求填写 API Key。
 
-Gemini 无需填写 Base URL。若以前创建过 `.env`，请加入上述 Gemini 字段并重启 `npm start`；之后复制新的连接码，并在 `chrome://extensions` 中刷新扩展。其他兼容服务仍可选：设置 `GUIDESCREEN_PROVIDER=openai` 并填写 `OPENAI_API_KEY`、`OPENAI_MODEL`、`OPENAI_BASE_URL`。
+Gemini 无需填写 Base URL。若以前创建过 `.env`，请加入上述 Gemini 字段并重启 `npm start`；首次配置时复制连接码，并在 `chrome://extensions` 中刷新扩展。其他兼容服务仍可选：设置 `GUIDESCREEN_PROVIDER=openai` 并填写 `OPENAI_API_KEY`、`OPENAI_MODEL`、`OPENAI_BASE_URL`。
 
 ## 已实现
 
@@ -54,7 +54,7 @@ Gemini 无需填写 Base URL。若以前创建过 `.env`，请加入上述 Gemin
 - 搜索后自动分析只读取 DOM，不自动发送截图（跨站后截图的临时授权可能已失效）。如需截图，请在结果页点击扩展图标后手动分析。遇到验证码、地区重定向、登录或同意页面时可能需要手动处理；不宣称搜索结果完整或网页事实已验证。
 - 某些网站不接受脚本点击；文件选择、浏览器权限提示等仍需手动操作。发送点击不代表业务操作成功，也不会提供虚假的撤销功能。
 - API 分析会发送目标、当前页 URL、可见文字、标签、位置和状态。不会读取输入框值，但正文、链接或截图仍可能含私人信息。截图默认关闭且没有自动遮挡；请只使用非敏感测试页面。
-- API Key 只在服务进程中使用。连接码仅保存在 Chrome 会话存储。服务只绑定 `127.0.0.1`，校验扩展 Origin 和连接码，不记录页面或模型请求正文。
+- API Key 只在服务进程中使用。连接码保存在 Chrome 本地存储和被 Git 忽略的 .local/connection-code 文件中。删除该文件并重启服务可以重新生成连接码。服务只绑定 `127.0.0.1`，校验扩展 Origin 和连接码，不记录页面或模型请求正文。
 - 系统提示词把网页内容当作不可信数据；目标校验和逐步确认降低错误风险，但不保证模型摘要或动作意图正确。
 - 研究记录只在面板内存中保留，关闭面板会丢失；导出前请人工标注任务成功、错误、参与者和条件。不会自动追踪 baseline，也不能据此直接声称实验效果。
 - 浏览器语音识别可能依赖在线服务；不可用时使用文字输入。麦克风路径尚未实机验证。
@@ -148,7 +148,7 @@ The interface, status/error messages, Gemini summaries and suggestions, speech r
 
 English commands include “choose one”, “select three”, “confirm”, “read this page”, “repeat”, “pause reading”, “resume reading”, and “cancel”. Original website names and extracted source text are preserved as evidence; they are not automatically rewritten.
 
-Validation: 24 Node tests, 5 browser tests, and the offline automation flow passed. A real Gemini call with a Chinese question and the saved SFU snapshot returned an English summary and English suggestions (this was not a current-hours check). Reload the extension, refresh the webpage, and restart the local service to load the updated model instructions. Use the new connection code printed on restart. Physical voice quality still requires listening in Chrome.
+Validation: 24 Node tests, 5 browser tests, and the offline automation flow passed. A real Gemini call with a Chinese question and the saved SFU snapshot returned an English summary and English suggestions (this was not a current-hours check). Reload the extension, refresh the webpage, and restart the local service to load the updated model instructions. The saved connection code survives restarts. Physical voice quality still requires listening in Chrome.
 
 ### v0.3.2 — Optional screenshot failure no longer blocks analysis
 
@@ -159,3 +159,7 @@ Verified a live installed-extension analysis through Gemini after refreshing the
 ### v0.3.4 — Stop repeating optional screenshot warnings
 
 When Chrome denies capture permissions, the screenshot checkbox is switched off and saved. Analysis continues normally; the successful summary status remains visible and spoken output contains the summary rather than permission instructions. A quiet “Text-only analysis” context note identifies the fallback. Users may explicitly re-enable screenshots in settings. Regression checks verify the setting is saved and a second analysis does not retry denied capture.
+
+## Comparison tools and evaluation
+
+See [the baseline evaluation plan](docs/BASELINE-EVALUATION.md) for sourced comparisons with Gemini in Chrome, Chrome Reading mode, Read Aloud, NVDA and Copilot, and a proposed controlled usability study. [The results template](docs/study-results-template.csv) contains headers only; no participant study results have been collected by these scripts.

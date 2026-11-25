@@ -50,7 +50,7 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
       const snap={title:'CMPT 467 Test Portal',url:'https://course.test/',documentId:'doc',snapshotId:'snap',text:'Assignments and course settings',focus:null,elements:[{id:'upload',name:'Upload assignment',role:'button'},{id:'settings',name:'Course settings',role:'heading'}]};
       globalThis.testSnap=snap;
       globalThis.chrome={
-        storage:{local:{get:async()=>({mode:'demo',language:'zh-CN'}),set:async()=>{}},session:{get:async()=>({}),set:async()=>{}}},
+        storage:{local:{get:async()=>JSON.parse(localStorage.getItem('settings') || '{"mode":"demo","language":"zh-CN"}'),set:async values=>localStorage.setItem('settings',JSON.stringify({...JSON.parse(localStorage.getItem('settings') || '{"mode":"demo"}'),...values}))},session:{get:async()=>({token:'legacy-session-code'}),set:async()=>{}}},
         scripting:{executeScript:async()=>{}},
         permissions:{contains:async()=>!!globalThis.browsingGranted,remove:async()=>{globalThis.browsingGranted=false;return true;},request:async args=>{if(args.origins.includes('https://*/*')){globalThis.browsingGranted=globalThis.permit;return globalThis.permit;}return globalThis.delayPermission?new Promise(resolve=>globalThis.permissionResolve=resolve):globalThis.permit;}},
         tabs:{query:async()=>[{id:globalThis.activeTabId,windowId:1}],onActivated:{addListener:()=>{}},onUpdated:{addListener:()=>{}},
@@ -60,6 +60,8 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
       };
     });
     await page.goto('https://panel.guidescreen.test/panel.html');
+    await page.waitForFunction(()=>document.querySelector('#token').value==='legacy-session-code');
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('settings')).token),'legacy-session-code');
     await page.locator('#setup').evaluate(el=>el.open=true);
     await page.locator('#grant-browsing').click();
     await page.waitForFunction(()=>document.getElementById('access-status').textContent.includes('is enabled'));
@@ -89,17 +91,43 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     await page.locator('#pause-read').click();
     await page.locator('#voice').click();
     assert.equal(await page.evaluate(()=>mic.lang),'en-US');
+    await page.evaluate(()=>{mic.onerror({error:'not-allowed'});mic.onend();});
+    assert.equal(await page.locator('#microphone-setup').isVisible(),true);
+    assert.match(await page.locator('#status').textContent(),/Microphone access was not allowed/);
+    await page.locator('#voice').click();
+    await page.evaluate(()=>mic.onstart());
+    assert.equal(await page.locator('#microphone-setup').isVisible(),false);
     await page.evaluate(()=>mic.onresult({results:[[{transcript:'choose one'}]]}));
     assert.equal(await page.locator('#proposal').isVisible(),true);
     assert.equal(await page.evaluate(()=>actionCount),0);
     await page.locator('#stop-read').click();
     await page.locator('#auto-read').uncheck();
     assert.equal(await page.locator('#status').getAttribute('aria-live'),'polite');
+    // Tab stays within suggestions, in both directions, without activating a target.
+    const choices=page.locator('#choices button');
+    const choiceCount=await choices.count();
+    await choices.last().focus();await page.keyboard.press('Tab');
+    assert.equal(await choices.first().evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await choices.last().evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Home');
+    for(let i=0;i<choiceCount*2;i++)await page.keyboard.press('Tab');
+    assert.equal(await choices.first().evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#refresh').evaluate(el=>el===document.activeElement),true);
+    assert.equal(await choices.count(),choiceCount);
+    await page.keyboard.press('Tab');
+    assert.equal(await page.locator('#repeat').evaluate(el=>el===document.activeElement),true);
+    assert.equal(await page.evaluate(()=>actionCount),0);
     await page.locator('#choices button').first().focus();await page.keyboard.press('ArrowDown');
     assert.match(await page.evaluate(()=>document.activeElement.textContent),/Course settings/);
     await page.waitForFunction(()=>highlights.at(-1)==='settings');
     await page.keyboard.press('ArrowUp');await page.keyboard.press('Enter');
     assert.equal(await page.evaluate(()=>actionCount),0);
+    assert.equal(await page.locator('#click').evaluate(el=>el===document.activeElement),true);
+    await page.locator('#cancel').click();
+    assert.equal(await choices.first().evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Enter');
     await page.waitForFunction(()=>highlights.at(-1)==='upload');
     await mkdir(new URL('../test-results/',import.meta.url),{recursive:true});
     await page.screenshot({path:fileURLToPath(new URL('../test-results/panel.png',import.meta.url)),fullPage:true});
@@ -162,7 +190,41 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     await page.keyboard.press('Escape');
     await page.evaluate(()=>mic.onresult({results:[[{transcript:'confirm'}]]}));
     assert.equal(await page.evaluate(()=>actionCount),2);
+    await page.locator('#token').evaluate(el=>{el.value='saved-code';el.dispatchEvent(new Event('change'));});
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('settings')).token==='saved-code');
+    await page.reload();
+    await page.waitForFunction(()=>document.querySelector('#token').value==='saved-code');
+    await page.locator('#token').evaluate(el=>{el.value='';el.dispatchEvent(new Event('change'));});
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('settings')).token==='');
+    await page.reload();
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('settings')).language==='en-US');
+    assert.equal(await page.locator('#token').inputValue(),'');
     assert.deepEqual(errors,[]);
+});
+
+test('microphone setup releases audio immediately and allows retry after denial',async({page})=>{
+  await page.route('https://mic.guidescreen.test/**',async route=>{
+    const name=new URL(route.request().url()).pathname.slice(1);
+    if(!['microphone.html','microphone.js','panel.css'].includes(name))return route.fulfill({status:404,body:''});
+    await route.fulfill({body:await readFile(new URL(`../extension/${name}`,import.meta.url)),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html'});
+  });
+  await page.addInitScript(()=>{
+    globalThis.micDenied=true;globalThis.tracksStopped=0;
+    navigator.mediaDevices.getUserMedia=async constraints=>{
+      globalThis.micConstraints=constraints;
+      if(micDenied)throw new DOMException('Denied','NotAllowedError');
+      return {getTracks:()=>[{stop:()=>tracksStopped++}]};
+    };
+  });
+  await page.goto('https://mic.guidescreen.test/microphone.html');
+  await page.locator('#enable').click();
+  await page.waitForFunction(()=>document.querySelector('#result').textContent.includes('denied'));
+  assert.equal(await page.locator('#enable').isEnabled(),true);
+  await page.evaluate(()=>globalThis.micDenied=false);
+  await page.locator('#enable').click();
+  await page.waitForFunction(()=>document.querySelector('#result').textContent.includes('access enabled'));
+  assert.equal(await page.evaluate(()=>tracksStopped),1);
+  assert.deepEqual(await page.evaluate(()=>micConstraints),{audio:true,video:false});
 });
 test('highlight follows the actual target without focus, clicks or DOM style changes', async({page})=>{
     await page.setViewportSize({width:1000,height:700});

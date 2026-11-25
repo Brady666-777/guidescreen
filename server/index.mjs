@@ -3,9 +3,11 @@ import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {generatePlan,validateRequest} from './provider.mjs';
 import {readConfig} from './config.mjs';
+import {loadConnectionCode} from './connection-code.mjs';
 let port=Number(process.env.GUIDESCREEN_PORT || 4317);
 if(!Number.isInteger(port) || port<0 || port>65535)throw new Error('Invalid GUIDESCREEN_PORT.');
-const token=randomBytes(24).toString('hex');
+// Isolated test services keep temporary codes; the daily service reuses its code.
+const token=port===0?randomBytes(24).toString('hex'):await loadConnectionCode();
 const extensionId=process.env.GUIDESCREEN_EXTENSION_ID || '';
 const config=readConfig();
 let inFlight=0;
@@ -26,7 +28,7 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==='OPTIONS'){res.writeHead(204);res.end();return;}
   if(req.method!=='POST' || req.url!=='/guide')return send(404,{error:'Not found'});
   const provided=Buffer.from(req.headers.authorization || ''),expected=Buffer.from(`Bearer ${token}`);
-  if(provided.length!==expected.length || !timingSafeEqual(provided,expected))return send(401,{error:'Invalid connection code. Copy the code from the current service session.'});
+  if(provided.length!==expected.length || !timingSafeEqual(provided,expected))return send(401,{error:'Invalid connection code. Copy the code shown by the local service into Setup once; it will be remembered.'});
   if(!req.headers['content-type']?.startsWith('application/json'))return send(415,{error:'A JSON request is required.'});
   if(inFlight>=2)return send(429,{error:'Too many requests. Try again shortly.'});
   inFlight++;

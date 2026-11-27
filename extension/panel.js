@@ -3,7 +3,26 @@ import {readPageSnapshot} from './page-access.js';
 import {SEARCH_ORIGIN,searchURL,waitForSearch} from './search.js';
 import {createReader,voiceCommand} from './speech.js';
 import {optionalScreenshot} from './capture.js';
+import {installSidebarFocus} from './focus.js';
 const $ = id => document.getElementById(id);
+let pageEntryMode=false;
+for(const event of ['focusin','pointerdown','keydown'])document.querySelector('main').addEventListener(event,()=>{pageEntryMode=false;},true);
+installSidebarFocus({root:document.querySelector('main'),enabled:()=>$('keep-focus').checked && !pageEntryMode,fallback:()=>$('choices').querySelector('button') || $('stop')});
+$('keep-focus').addEventListener('change',()=>chrome.storage.local.set({keepFocus:$('keep-focus').checked}));
+$('return-page').addEventListener('click',async()=>{
+  reader.stop();recognition?.abort();
+  try{
+    const tab=await currentTab();
+    await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+      window.focus();
+      const active=document.activeElement;
+      if(active && active!==document.body){active.focus();return;}
+      const body=document.body,previous=body.getAttribute('tabindex');
+      body.tabIndex=-1;body.focus();
+      if(previous===null)body.removeAttribute('tabindex');else body.setAttribute('tabindex',previous);
+    }});
+  }catch{status('Could not return focus to this page. Use Chrome’s F6 shortcut to switch browser areas.');}
+});
 let spokenPlan='',displayOptions=[];
 const reader=createReader({onState:state=>{
   $('speech-state').textContent=({idle:'Reading finished or stopped.',speaking:'Reading aloud...',paused:'Paused.',unavailable:'Speech is unavailable. Use a screen reader or the text below.',error:'Reading failed. Try Read again or use a screen reader.'})[state];
@@ -62,12 +81,52 @@ function restorePreview() {
 const events = [], startedAt = Date.now();
 const record = (type, extra = {}) => events.push({elapsedMs: Date.now()-startedAt,type,...extra});
 const status = text => { $('status').textContent = text;say(text); };
-function clearProposal() {selected = null; $('proposal').hidden = true;previewTarget(null);}
-function clearPlan() { reader.stop();spokenPlan='';displayOptions=[];clearProposal(); $('choices').replaceChildren(); pendingSearch=null; $('search-proposal').hidden=true; }
+function clearProposal() {selected = null;$('field-text').value=''; $('proposal').hidden = true;previewTarget(null);}
+$('fill-field').addEventListener('click',async()=>{
+  if(busy || !selected?.textInput || selected.type==='password')return;
+  const target=selected,before=snapshot,tabId=boundTab,run=++revision,text=$('field-text').value;
+  setBusy(true);$('fill-status').textContent='Filling the selected webpage field...';
+  try{
+    if((await currentTab()).id!==tabId)throw Error('The active tab changed. Find fields again.');
+    const result=await message(tabId,{kind:'act',action:'fill',text,target,documentId:before.documentId,snapshotId:before.snapshotId,url:before.url});
+    if(run!==revision)return;
+    $('field-text').value='';$('fill-status').textContent=result.message;
+    status(result.message);record('field_filled');
+  }catch(error){if(run===revision){$('fill-status').textContent=error.message;status(error.message);}}
+  finally{if(run===revision){setBusy(false);$('fill-field').disabled=true;$('list-fields').focus();}}
+});
+function clearPlan() { reader.stop();spokenPlan='';displayOptions=[];clearProposal(); $('choices').replaceChildren();$('fields').replaceChildren();$('fields-status').textContent='Find fields to refresh the list.'; pendingSearch=null; $('search-proposal').hidden=true; }
+function renderFields(){
+  $('fields').replaceChildren();
+  const fields=snapshot.elements.filter(e=>e.textInput);
+  $('fields-status').textContent=fields.length?`${fields.length} detected text fields. Hidden fields and embedded frames may not be included.`:'No visible text fields detected on this page.';
+  for(const field of fields){
+    const button=document.createElement('button');
+    button.textContent=`${field.name} (${field.type || field.tag})${field.readOnly?' — read-only':field.disabled?' — disabled':''}`;
+    if(field.placeholder)button.append(` — Hint: ${field.placeholder}`);
+    button.disabled=field.readOnly || field.disabled;
+    button.dataset.targetId=field.id;
+    button.addEventListener('focus',()=>previewTarget(field));
+    button.addEventListener('click',()=>choose({targetId:field.id,reason:'You selected this text field from the page.'}));
+    $('fields').append(button);
+  }
+}
+$('list-fields').addEventListener('click',async()=>{
+  controller?.abort();const run=++revision;clearPlan();setBusy(true);
+  try{
+    const tab=await currentTab(),next=await readPage(tab);
+    if(run!==revision)return;
+    if((await currentTab()).id!==tab.id)throw Error('The tab changed. Find fields again.');
+    snapshot=next;boundTab=tab.id;renderFields();
+    status('Text fields ready. Select a field, then confirm to type. No AI request was sent.');
+  }catch(error){if(run===revision)status(error.message);}
+  finally{if(run===revision){setBusy(false);($('fields').querySelector('button:not(:disabled)') || $('list-fields')).focus();}}
+});
 function setBusy(value) {
   busy = value;
-  for (const id of ['analyze','refresh','focus','click','prepare-search','confirm-search']) $(id).disabled = value;
+  for (const id of ['analyze','refresh','focus','click','prepare-search','confirm-search','list-fields','fill-field']) $(id).disabled = value;
   $('choices').inert = value;
+  $('fields').inert=value;
 }
 async function currentTab() {
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
@@ -129,10 +188,19 @@ function choose(option) {
   $('explanation').textContent = option.reason;
   $('target').textContent = `Target: ${selected.name}（${selected.role}）`;
   const region=snapshot.contentRegions?.find(r=>r.targetId===selected.id);
+  const input=selected.textInput;
+  const canFill=input && selected.type!=='password' && !selected.readOnly && !selected.disabled;
+  $('field-editor').hidden=!canFill;$('field-text').value='';$('fill-status').textContent='';$('fill-field').disabled=!canFill;
+  $('field-label').textContent=`Text for ${selected.name}`;
+  $('field-text').placeholder=selected.placeholder || '';
+  $('field-hint').textContent=selected.placeholder?`Webpage hint: ${selected.placeholder}`:'';
+  $('field-hint').hidden=!selected.placeholder;
   $('reading').hidden=!region;
-  $('click').hidden=selected.kind==='content';
+  $('click').hidden=selected.kind==='content' || input;
   $('click').textContent=selected.href?'Confirm opening this link':'Confirm this step';
-  $('focus').textContent=region?'Focus this content':'Focus this target';
+  $('focus').textContent=input?'Type on webpage instead (closes sidebar)':region?'Focus this content':'Focus this target';
+  $('focus').disabled=!!(input && (selected.readOnly || selected.disabled));
+  if(input)$('explanation').textContent=selected.readOnly?'This field is read-only.':canFill?'Type in GuideScreen, then choose Fill webpage field. Filling and submitting are separate actions.':'This field requires manual entry on the webpage. Alt+Shift+G reopens GuideScreen.';
   $('reading-links').replaceChildren();
   if(region){
     $('reading-source').textContent=`Original page content from ${region.label}. These claims have not been verified. ${region.truncated?'Content was shortened. Focus the original page to read more.':''}`;
@@ -145,16 +213,18 @@ function choose(option) {
     }
   }
   $('proposal').hidden = false;
-  (region?$('reading-text'):$('click')).focus();
-  say(region?`${region.label}。${region.text}`:`Selected: ${option.label || selected.name}。${option.reason}. Press Confirm, or press Speak and say confirm. Say cancel to stop.`);
+  (canFill?$('field-text'):input?($('focus').disabled?$('cancel'):$('focus')):region?$('reading-text'):$('click')).focus();
+  say(input?`Selected: ${selected.name}. ${$('explanation').textContent}`:region?`${region.label}。${region.text}`:`Selected: ${option.label || selected.name}。${option.reason}. Press Confirm, or press Speak and say confirm. Say cancel to stop.`);
   record('option_selected');
 }
 function render(plan) {
+  renderFields();
   $('overview').textContent = plan.summary;
   $('choices').replaceChildren();
   const regions=snapshot.contentRegions || [];
   const results=snapshot.searchResults || [];
-  const fixed=[...results.map(r=>({targetId:r.targetId,reason:`Search preview (destination not yet opened): ${r.snippet}\n${r.url}`})),...regions.map(r=>({targetId:r.targetId,reason:'Read the Google AI Overview shown on this page or explore its source links.'}))];
+  const fields=snapshot.elements.filter(e=>e.textInput && !e.disabled && !e.readOnly);
+  const fixed=[...results.map(r=>({targetId:r.targetId,reason:`Search preview (destination not yet opened): ${r.snippet}\n${r.url}`})),...fields.map(e=>({targetId:e.id,label:`Type in: ${e.name}`,reason:'Move focus to this webpage field to type. Nothing will be submitted.'})),...regions.map(r=>({targetId:r.targetId,reason:'Read the Google AI Overview shown on this page or explore its source links.'}))];
   const options=[...fixed,...plan.options.filter(o=>!fixed.some(r=>r.targetId===o.targetId))];
   displayOptions=options;
   for (const option of options) {
@@ -173,7 +243,11 @@ function render(plan) {
     }
     button.dataset.targetId=target.id;
     const number=document.createElement('span');number.textContent=`${options.indexOf(option)+1}. `;button.prepend(number);
-    button.addEventListener('mouseenter',()=>previewTarget(target));
+    const shortcut=options.indexOf(option)+1;
+    if(shortcut<=9){number.textContent=`Alt+${shortcut} — `;button.setAttribute('aria-keyshortcuts',`Alt+${shortcut}`);}
+    // Focusing confirmation scrolls the panel and can trigger mouseenter under
+    // a stationary pointer. Do not let passive hover override a chosen step.
+    button.addEventListener('mouseenter',()=>{if(!selected)previewTarget(target);});
     button.addEventListener('focus',()=>previewTarget(target));
     button.addEventListener('mouseleave',restorePreview);
     button.addEventListener('blur',()=>queueMicrotask(restorePreview));
@@ -182,7 +256,7 @@ function render(plan) {
   }
   if (!options.length) status('No reliable next step found. Change your goal or navigate the original page.');
   const next=options.slice(0,3).map((o,i)=>`${i+1}，${o.label || results.find(r=>r.targetId===o.targetId)?.title || snapshot.elements.find(e=>e.id===o.targetId).name}`).join('。');
-  spokenPlan=`${plan.summary}\n${next?`Next steps: ${next}。${options.length>3?'More options are listed below. ':''}Press Speak and say choose one. In the suggestions, Tab cycles forward, Shift+Tab cycles back, Enter selects, and Escape leaves the list.`:'No further action is needed.'}`;
+  spokenPlan=`${plan.summary}\n${next?`Next steps: ${next}。${options.length>3?'More options are listed below. ':''}Press Speak and say choose one, or press Alt and an option number. Arrow keys browse suggestions. Tab moves between sidebar controls. Enter selects, then confirm to act.`:'No further action is needed.'}`;
   say(spokenPlan);
 }
 async function analyze({allowScreenshot=true}={}) {
@@ -236,12 +310,20 @@ async function analyze({allowScreenshot=true}={}) {
 async function act(action) {
   if (!selected || busy) return;
   const target = selected, before = snapshot, tabId = boundTab, run = ++revision;
+  if(action==='focus')pageEntryMode=true;
   clearProposal(); setBusy(true);
   try {
     if ((await currentTab()).id !== tabId) throw new Error('The active tab changed. No action taken. Analyze again.');
-    const result = await message(tabId,{kind:'act',action,target,documentId:before.documentId,snapshotId:before.snapshotId,url:before.url});
+    const request={kind:'act',action,target,documentId:before.documentId,snapshotId:before.snapshotId,url:before.url};
+    let result;
+    if(action==='focus' && target.textInput){
+      const response=await chrome.runtime.sendMessage({kind:'focus-input',tabId,request});
+      if(!response?.ok)throw Error(response?.error || 'Could not transfer focus. Use Chrome’s F6 shortcut to reach the webpage.');
+      result=response.result;
+    }else result=await message(tabId,request);
     if (run !== revision) return;
     status(result.message); record(action);
+    if(action==='focus')return;
     clearPlan();
     // Wait briefly for navigation, but never interpret a dispatched click as success.
     await new Promise(resolve=>setTimeout(resolve,600));
@@ -266,7 +348,7 @@ async function act(action) {
       $('context').textContent = `${after.title} · Keyboard focus: ${after.focus?.name || 'No focused control'}`;
       status(action==='focus' ? `${result.message} No click sent. Use the original page or analyze again to select a step.` : `${result.message} ${compareSnapshots(before,after)} Select Check the page again for new suggestions.`);
     } catch {if (run === revision) status(`${result.message} Could not inspect the new page. Switch to it, press Alt+Shift+G, and analyze again.`);}
-  } catch(error) { if(run === revision) {clearPlan();status(error.message);record('action_error');} }
+  } catch(error) { if(run === revision) {pageEntryMode=false;clearPlan();status(error.message);$('stop').focus();record('action_error');} }
   finally {if (run === revision) setBusy(false);}
 }
 function stop() {revision++;controller?.abort();recognition?.abort();clearPlan();setBusy(false);status('Pending tasks stopped. Clicks already sent cannot be undone.');record('stop');}
@@ -292,14 +374,29 @@ $('choices').addEventListener('keydown',e=>{
     e.preventDefault();e.stopPropagation();reader.stop();recognition?.abort();
     $('refresh').focus();return;
   }
-  if(!['Tab','ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
   const buttons=[...$('choices').querySelectorAll('button:not(:disabled)')], index=buttons.indexOf(document.activeElement);
   if(!buttons.length || index<0)return;e.preventDefault();
   const forward=e.key==='ArrowDown' || (e.key==='Tab' && !e.shiftKey);
   buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:(index+(forward?1:-1)+buttons.length)%buttons.length].focus();
 });
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape')stop();
+  if(e.isComposing)return;
+  if(e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey){
+    if(e.key==='Escape'){e.preventDefault();if(!e.repeat)$('return-page').click();return;}
+    // Physical number-row codes stay stable when Alt changes the produced
+    // character through a keyboard layout or input method. Numpad is optional.
+    const digit=e.code.match(/^(?:Digit|Numpad)([1-9])$/)?.[1] || (!e.code && /^[1-9]$/.test(e.key)?e.key:null);
+    if(digit){
+      e.preventDefault();if(!e.repeat && !busy && displayOptions[Number(digit)-1])choose(displayOptions[Number(digit)-1]);return;
+    }
+  }
+  if(e.key==='Escape'){
+    e.preventDefault();
+    if(selected && !busy){reader.stop();recognition?.abort();$('cancel').click();}
+    else stop();
+    return;
+  }
   if(e.code==='Space' && e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing){e.preventDefault();if(!e.repeat)$('pause-read').click();return;}
   if(e.key!=='Enter' || !e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing)return;
   e.preventDefault();
@@ -354,7 +451,7 @@ else $('voice').addEventListener('click',()=>{
     }
     if(command.kind==='confirm'){
       if(pendingSearch)confirmSearch();
-      else if(selected)act(selected.kind==='content'?'focus':'click');
+      else if(selected)act(selected.kind==='content' || selected.textInput?'focus':'click');
       else status('Choose a step before confirming.');return;
     }
     if(command.kind==='analyze'){analyze();return;}
@@ -379,7 +476,8 @@ else $('voice').addEventListener('click',()=>{
   };
   try{recognition.start();$('voice').textContent='Finish speaking';$('status').textContent='Listening. Say one phrase.';}catch{recognition=null;status('Could not start speech input. Please type instead.');}
 });
-const settings=await chrome.storage.local.get(['mode','screenshot','language','autoRead','speechRate','continueReading']);
+const settings=await chrome.storage.local.get(['mode','screenshot','language','autoRead','speechRate','continueReading','keepFocus']);
+if(typeof settings.keepFocus==='boolean')$('keep-focus').checked=settings.keepFocus;
 if(typeof settings.autoRead==='boolean')$('auto-read').checked=settings.autoRead;
 if(typeof settings.continueReading==='boolean')$('continue-reading').checked=settings.continueReading;
 if(['0.8','1','1.2','1.5'].includes(settings.speechRate))$('speech-rate').value=settings.speechRate;

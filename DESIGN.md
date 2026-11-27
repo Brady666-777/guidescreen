@@ -1,27 +1,57 @@
-# GuideScreen 语音浏览流程（v0.3）
+# GuideScreen interaction design
 
-目标：让低视力用户用尽量少的操作完成搜索、阅读页面和选择链接。AI 先回答信息需求；控件信息只用来把后续建议绑定到真实网页。
+## Goal
 
-## 日常流程
+Help low-vision users search, understand pages and navigate with fewer operations. The AI should answer the information need first. Extracted controls bind suggestions to real webpage targets; they are not a substitute for understanding page content.
 
-1. 输入目标后按 Ctrl+Enter，或点击“说出目标或指令”说出目标。
-2. 听到查询词后确认一次，打开搜索并分析。
-3. 自动听取内容总结及前三个编号建议；全部搜索结果仍保留在列表中。
-4. 说“选择一”或用键盘选择，听取具体目标和理由，再确认一次执行。
-5. 若确认操作后观察到页面变化，等待加载完成，自动分析和朗读新内容。没有变化就明确说明，不宣称成功。
+## Main browsing loop
 
-麦克风每次点击只听一句。不自动持续开启。Chrome 首次权限提示需要手动允许。语音识别可能使用浏览器在线服务；识别不可用时保留全部键盘操作。语音命令只解释麦克风识别结果，网页正文和 AI 输出不会触发命令。
+1. Enter a goal and prepare a search, or analyze the current page without a question.
+2. Confirm a search before navigation. Current-page analysis does not require text input.
+3. Hear an English summary and the first three numbered suggestions. Additional results remain available in the sidebar.
+4. Select a suggestion, inspect its target and explanation, then confirm the action.
+5. After a confirmed click changes the page, optionally analyze and read the new content. Without evidence of change, report uncertainty instead of success.
 
-## 用户控制
+Follow-up analysis is currently a fresh request, not a retained conversation. The search and page-question entry share a textarea; Ctrl+Enter searches the web. A clearer separation and conversation history remain future work.
 
-- 自动朗读默认开启，可关闭；关闭后状态交给屏幕阅读器播报。
-- 暂停/继续、停止朗读、重听总结始终可用；Esc 取消待处理任务、麦克风和旧朗读。
-- 语速可选，偏好本地保存。自动总结新页面可关闭。
-- 选择只是预览与高亮；确认才发出一次点击。内容区域只定位，不整块点击。
-- 文字使用较大字号和触控目标；初次授权、连接和研究记录折叠，减少日常干扰。
+## Keyboard focus
 
-## 验证边界
+The sidebar is a separate extension document. Highlighting must not move webpage focus. Selection moves sidebar focus to confirmation; cancellation returns to the chosen suggestion. Alt+1-9 uses physical number-row key codes to tolerate layouts where Alt changes the generated character.
 
-自动化验证朗读排队/取消/暂停恢复、明确语音指令、编号选择不自动点击、确认后自动分析、停止后拒绝旧识别结果，以及搜索和正文提取回归。测试中的语音合成和识别用替身模拟，因此还需在真实 Chrome 中验证扬声器音质、麦克风许可、中文识别及 NVDA 共存，并邀请低视力用户完成真实任务评估。不能将自动化通过视为可用性研究已完成。
+Optional focus containment wraps Tab across visible, enabled sidebar controls, skipping hidden, disabled, inert and collapsed content. A mutation observer repairs focus lost when UI controls are removed. It does not intentionally pull focus back from browser chrome or another window. An explicit Return to webpage control provides an exit. Operating-system shortcuts and permission prompts can still take focus.
 
-后续评估记录：任务完成率、步骤数、重听次数、识别错误恢复、误操作及主观负担；不以自动点击数量作为成功指标。真实网站可能有登录、验证码和动态内容限制。
+Browser keyboard focus and NVDA's browse cursor are distinct. A webpage's active element alone does not prove that physical keyboard input reaches it. Live testing is required; mocked browser tests cannot settle this boundary.
+
+## Text-field workflow
+
+A dedicated Text fields on this page menu reads visible standard text inputs directly from the current DOM snapshot without calling the model. It is independent of AI suggestions. The menu identifies field labels, types, placeholders and unavailable states; the existing target cap still applies.
+
+For supported non-password fields, choosing a field opens a labelled sidebar editor. The placeholder is shown as a persistent hint and as the editor placeholder, never as entered content. The user explicitly chooses Fill webpage field to replace the website value. Native input/textarea setters and input/change events notify the page, followed by a short value check. Failure is reported if the field disappears or the value differs. No submit action is sent, but website event handlers may react automatically.
+
+The draft remains in sidebar memory only and is cleared after successful filling, cancellation or another selection. It is not appended to model requests, stored settings or research logs. Existing webpage values are not copied into the sidebar. Passwords, custom editors, embedded frames and unsupported fields require manual handling.
+
+Manual entry remains a fallback: validate the target, close the sidebar from the background process, then refocus the field. Chrome 141+ provides the close API; unsupported versions receive fallback instructions. The user can reopen GuideScreen with Alt+Shift+G. This handoff does not preserve transient sidebar summaries or research event history.
+
+## Speech and user control
+
+Automatic read-aloud defaults on and can be disabled. With it off, live status text can be read by a screen reader. Reading speed, pause/resume, stop and replay remain available. Avoid simultaneous GuideScreen and NVDA speech in controlled study sessions.
+
+The microphone listens for one phrase after an explicit button press. Browser recognition may use an online service. Only recognized microphone input is interpreted as a command; webpage text and model responses cannot trigger voice commands. A separate microphone setup page requests access and immediately releases its test stream. Field-editor dictation is not yet implemented.
+
+Escape cancels a selected step, exits the suggestion list, or stops pending work depending on context. Cancellation cannot undo actions already dispatched. File selection, browser permission prompts and unsupported interactions remain user-controlled.
+
+## Architecture choices and limits
+
+The original drafts informed semantic extraction and the summary/options loop. The implementation uses stable element IDs, locatable content regions, and labels that do not expose input values. It uses native buttons rather than pretending action choices are listbox selection, and avoids an incorrectly modal webpage overlay.
+
+Targets are validated against the originating document and snapshot and checked again for changed labels, state, links and field properties. Click and fill authorization is consumed before mutation. Filling does not chain into automatic AI analysis. Google AI Overview content remains distinct from verified source facts.
+
+The prototype does not implement universal TYPE_AND_SUBMIT, model-generated goal refinement, full conversation history, complete experiment management or universally reliable browser focus transfer. Optional auto-analysis is limited to the implemented search and confirmed-navigation flows.
+
+## Evaluation
+
+Automated tests cover request validation, extraction, target identity, stale actions, explicit confirmation, keyboard navigation, speech state, microphone recovery, field filling and persistent pairing. Speech and extension APIs are simulated in several tests. Real speakers, recognition, installed-extension permissions, Windows focus and NVDA coexistence need manual verification.
+
+Use low-vision participant tasks to evaluate completion accuracy, time, navigation effort, replays, recovery, unintended actions and perceived effort. Do not equate dispatched clicks with success or automated test passes with accessibility validation. Real pages may require login, consent, CAPTCHA handling or waits for dynamic content.
+
+See [the evaluation plan](docs/BASELINE-EVALUATION.md) for the proposed NVDA comparison and [the changelog](CHANGELOG.md) for earlier design stages.

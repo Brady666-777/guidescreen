@@ -29,6 +29,9 @@
     const meta=contentMeta.get(el);
     return {id, name: meta?.label || name(el), ...(meta?{kind:'content',contentFingerprint:clean(el.innerText,12000)}:{}), tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(),
       type: el.getAttribute('type') || '', disabled: el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true',
+      textInput:el.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],input[type=number]'),
+      readOnly:!!el.readOnly,
+      placeholder:el.matches('input,textarea')?clean(el.getAttribute('placeholder'),500):'',
       checked: typeof el.checked === 'boolean' ? el.checked : el.getAttribute('aria-checked'),
       expanded: el.getAttribute('aria-expanded'), href: el.matches('a') ? el.href : null,
       focusable: el.tabIndex >= 0, rect: {x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height)}};
@@ -124,7 +127,7 @@
       // Never serialize input values. Visible page text can still contain private information.
       text: clean(document.querySelector('main,[role=main]')?.innerText || document.body.innerText, 14000)};
   }
-  const signature = item => JSON.stringify([item.name, item.tag, item.role, item.type, item.href, item.disabled, item.checked, item.expanded,item.contentFingerprint]);
+  const signature = item => JSON.stringify([item.name, item.tag, item.role, item.type, item.href, item.disabled, item.checked, item.expanded,item.contentFingerprint,item.textInput,item.readOnly]);
   function validateTarget(request) {
     if (request.documentId !== documentId || request.snapshotId !== snapshotId || request.url !== location.href)
       throw new Error('The page changed. Analyze again.');
@@ -155,11 +158,25 @@
     update();
     return {message:`Highlighted ${name(el)}. No click sent.`};
   }
-  function act(request) {
+  async function act(request) {
     clearHighlight();
     const el=validateTarget(request);
     if (describe(el).disabled) throw new Error('Target is disabled.');
+    if(request.action==='fill'){
+      if(!describe(el).textInput || el.readOnly || el.type==='password')throw new Error('This field requires manual entry.');
+      if(typeof request.text!=='string' || request.text.length>10000)throw new Error('Text is too long. Use at most 10,000 characters.');
+      if(el.maxLength>=0 && request.text.length>el.maxLength)throw new Error(`This field accepts at most ${el.maxLength} characters.`);
+      const setter=Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set;
+      snapshotId=null;
+      setter.call(el,request.text);
+      el.dispatchEvent(new Event('input',{bubbles:true,composed:true}));
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+      await new Promise(resolve=>setTimeout(resolve,150));
+      if(!el.isConnected || el.value!==request.text)throw new Error('The webpage changed or rejected the text. Refresh the field list and check the page, or use manual entry.');
+      return {message:`Text filled into ${name(el)}. No submit action was sent.`,filled:true};
+    }
     if (request.action === 'focus') {
+      if(describe(el).textInput && el.readOnly)throw new Error('This field is read-only. You cannot type into it.');
       el.scrollIntoView({block: 'center', behavior: 'instant'});
       if (el.tabIndex < 0 && !el.hasAttribute('tabindex')) {
         el.setAttribute('tabindex', '-1');
@@ -167,6 +184,10 @@
       }
       window.focus(); el.focus({preventScroll: true});
       if (document.activeElement !== el) throw new Error('Cannot focus this target. Use screen reader navigation.');
+      if(describe(el).textInput){
+        highlight(request);
+        return {message:`${name(el)} field focused. Type directly into the webpage. Press Alt+Shift+G to return to GuideScreen. Nothing was submitted.`,textInput:true};
+      }
       return {message: `Keyboard focus moved to ${name(el)}.`};
     }
     if (request.action !== 'click') throw new Error('Unsupported action.');
@@ -190,7 +211,8 @@
       else if(request.kind==='clear-highlight')result=clearHighlight();
       else if(request.kind==='act')result=act(request);
       else throw new Error('Unsupported page message.');
-      reply({ok:true,result});
+      Promise.resolve(result).then(result=>reply({ok:true,result}),error=>reply({ok:false,error:error.message}));
+      return true;
     }
     catch (error) { reply({ok: false, error: error.message}); }
   });

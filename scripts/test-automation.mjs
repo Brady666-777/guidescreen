@@ -78,7 +78,7 @@ try{
   const panel=await browser.newPage({viewport:{width:460,height:1000}});
   await panel.route('https://panel.test/**',async route=>{
     const name=new URL(route.request().url()).pathname.slice(1)||'panel.html';
-    if(!['panel.html','panel.js','panel.css','core.js','page-access.js','search.js','speech.js','capture.js'].includes(name))return route.fulfill({status:404,body:''});
+    if(!['panel.html','panel.js','panel.css','core.js','page-access.js','search.js','speech.js','capture.js','focus.js'].includes(name))return route.fulfill({status:404,body:''});
     await route.fulfill({contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html',body:await readFile(path.join(root,'extension',name))});
   });
   await panel.addInitScript(({snapshot})=>{

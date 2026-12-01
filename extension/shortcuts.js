@@ -61,15 +61,16 @@ export function installShortcuts({confirm,cancel=()=>{},say=()=>{}}) {
   }
   for(const id of ['confirm-search','fill-field','click','email-apply','email-confirm']){
     addShortcut($(id),'Alt+C');
+    addShortcut($(id),'Control+Enter');
   }
+  syncTitle($('fill-field'),'Fill webpage field');
+  syncTitle($('click'),'Confirm this step');
   for(const id of ['cancel','cancel-search','email-cancel-send']){
     addShortcut($(id),'Escape');
     addShortcut($(id),'Alt+Z');
   }
   addShortcut($('pause-read'),'Control+Space');syncTitle($('pause-read'),'Pause or resume reading');
   addShortcut($('email-pause'),'Escape');addShortcut($('email-pause'),'Alt+Z');syncTitle($('email-pause'),'Pause draft guide');
-  addShortcut($('email-apply'),'Control+Enter');
-  addShortcut($('email-confirm'),'Control+Enter');
   addShortcut($('run-command'),'Enter');syncTitle($('run-command'),'Use selected control');
   addShortcut($('close-commands'),'Escape');syncTitle($('close-commands'),'Close shortcut help');
   const dialog=$('command-menu'),filter=$('command-filter'),list=$('command-list');

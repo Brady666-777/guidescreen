@@ -11,7 +11,7 @@ test('every function button has a working keybind and read-aloud announces its s
     await route.fulfill({body:await readFile(new URL(`../extension/${name}`,import.meta.url)),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html'});
   });
   await page.addInitScript(()=>{
-    globalThis.spoken=[];globalThis.speechCancels=0;globalThis.actions=[];globalThis.browsingGranted=false;
+    globalThis.spoken=[];globalThis.speechCancels=0;globalThis.actions=[];globalThis.browsingGranted=false;globalThis.runtimeListeners=[];
     Object.defineProperty(window,'speechSynthesis',{value:{
       cancel:()=>{globalThis.speechCancels++;},
       pause:()=>{},
@@ -37,7 +37,18 @@ test('every function button has a working keybind and read-aloud announces its s
     };
     globalThis.testSnap=snap;
     globalThis.chrome={
-      runtime:{id:'test',getURL:p=>`https://shortcuts.guidescreen.test/${p}`,sendMessage:async message=>chrome.tabs.sendMessage(message.tabId,message.request)},
+      runtime:{
+        id:'test',
+        getURL:p=>`https://shortcuts.guidescreen.test/${p}`,
+        onMessage:{addListener:fn=>globalThis.runtimeListeners.push(fn)},
+        sendMessage:async message=>chrome.tabs.sendMessage(message.tabId,message.request)
+      },
+      commands:{
+        getAll:async()=>[{name:'confirm-guide-step',shortcut:''},{name:'analyze-page',shortcut:'Alt+A'}]
+      },
+      windows:{
+        getCurrent:async()=>({id:7})
+      },
       storage:{
         local:{get:async()=>({mode:'demo',language:'en-US',autoRead:true,speakFocus:true,speakTyped:false}),set:async()=>{}},
         session:{get:async()=>({}),set:async()=>{}}
@@ -49,15 +60,15 @@ test('every function button has a working keybind and read-aloud announces its s
         request:async()=>{globalThis.browsingGranted=true;return true;}
       },
       tabs:{
-        query:async()=>[{id:1,windowId:1,url:snap.url}],
+        query:async()=>[{id:1,windowId:7,url:snap.url}],
         create:async()=>{},
         onActivated:{addListener:()=>{}},
         onUpdated:{addListener:()=>{}},
         sendMessage:async(id,request)=>{
           if(request.kind==='highlight' || request.kind==='clear-highlight')return {ok:true,result:{}};
           if(request.kind==='act'){
-            globalThis.actions.push({action:request.action,targetId:request.target?.id});
-            return {ok:true,result:{message:request.action==='focus'?'Focus moved to target.':'One click sent.'}};
+            globalThis.actions.push({action:request.action,targetId:request.target?.id,text:request.text});
+            return {ok:true,result:{message:request.action==='focus'?'Focus moved to target.':request.action==='fill'?'Text filled. Nothing was submitted.':'One click sent.'}};
           }
           if(request.kind==='read-text')return {ok:true,result:{title:snap.title,url:snap.url,documentId:snap.documentId,text:snap.text,truncated:false}};
           globalThis.snapshotReads=(globalThis.snapshotReads||0)+1;
@@ -78,6 +89,9 @@ test('every function button has a working keybind and read-aloud announces its s
 
   await page.goto('https://shortcuts.guidescreen.test/panel.html');
   await page.waitForFunction(()=>!!document.getElementById('read-command-help'));
+
+  // 0. Unbound Chrome command (e.g., conflict with another extension) shows a clear notice.
+  await expect(page.locator('#shortcut-status')).toContainText(/did not assign Alt\+C.*Ctrl\+Enter/);
 
   // 1. Every static button in panel.html and #read-command-help must have a non-empty aria-keyshortcuts.
   const missingStatic=await page.evaluate(()=>[...document.querySelectorAll('button')]
@@ -151,13 +165,23 @@ test('every function button has a working keybind and read-aloud announces its s
   await page.keyboard.press('Alt+KeyO');
   await expect.poll(()=>page.evaluate(()=>actions.at(-1)?.action)).toBe('focus');
 
-  // Alt+F lists fields, every field button (1-9) has Alt+1..9, and Alt+1 selects it.
+  // Alt+F lists fields, Alt+1 selects field, Ctrl+Enter fills field, and background confirm-guide-step also fills field.
   await page.keyboard.press('Alt+KeyF');
   await page.locator('#fields button').first().waitFor();
   assert.equal(await page.locator('#fields button').first().getAttribute('aria-keyshortcuts'),'Alt+1');
   await page.keyboard.press('Alt+Digit1');
-  await expect(page.locator('#proposal')).toBeVisible();
-  await page.keyboard.press('Alt+KeyZ');
+  await expect(page.locator('#field-text')).toBeFocused();
+  await page.locator('#field-text').fill('asus laptop');
+  await page.keyboard.press('Control+Enter');
+  await expect.poll(()=>page.evaluate(()=>actions.at(-1))).toEqual({action:'fill',targetId:'search-box',text:'asus laptop'});
+
+  // Background chrome.commands confirm-guide-step message also triggers fill-field.
+  await page.keyboard.press('Alt+KeyF');
+  await page.locator('#fields button').first().waitFor();
+  await page.keyboard.press('Alt+Digit1');
+  await page.locator('#field-text').fill('lenovo laptop');
+  await page.evaluate(()=>{for(const fn of globalThis.runtimeListeners)fn({kind:'confirm-guide-step',windowId:7},{id:'test'},()=>{});});
+  await expect.poll(()=>page.evaluate(()=>actions.at(-1))).toEqual({action:'fill',targetId:'search-box',text:'lenovo laptop'});
 
   // Alt+L lists controls, every page control has Alt+1..8, Alt+N / Alt+U paginate, Alt+1 selects.
   await page.keyboard.press('Alt+KeyL');
@@ -183,6 +207,7 @@ test('every function button has a working keybind and read-aloud announces its s
   await page.keyboard.press('Alt+Shift+KeyR');
   await expect.poll(()=>page.evaluate(()=>browsingGranted)).toBe(false);
   await page.keyboard.press('Alt+Shift+KeyC');
+  await page.locator('#status').waitFor();
   await expect(page.locator('#status')).toContainText('Session log cleared');
 
   assert.deepEqual(errors,[]);

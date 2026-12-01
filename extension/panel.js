@@ -89,13 +89,27 @@ const sidebarShortcuts=installShortcuts({
     return null;
   }
 });
-chrome.runtime?.onMessage?.addListener((message,sender)=>{
+async function panelWindowId(){
+  try{
+    const win=await chrome.windows?.getCurrent?.();
+    if(typeof win?.id==='number' && win.id>=0)return win.id;
+  }catch{}
+  try{
+    const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+    if(typeof tab?.windowId==='number' && tab.windowId>=0)return tab.windowId;
+  }catch{}
+  return null;
+}
+chrome.runtime?.onMessage?.addListener((message,sender,sendResponse)=>{
   if(!['confirm-guide-step','analyze-page'].includes(message.kind) || sender.id!==chrome.runtime.id || sender.tab || !canSpeak())return;
-  chrome.windows.getCurrent().then(window=>{
-    if(window.id!==message.windowId || !canSpeak())return;
+  panelWindowId().then(windowId=>{
+    if(windowId!==null && typeof message.windowId==='number' && message.windowId>=0 && windowId!==message.windowId)return;
+    if(!canSpeak())return;
     if(message.kind==='analyze-page'){if(!busy && !$('command-menu').open)analyze();}
     else sidebarShortcuts.confirmStep();
+    sendResponse?.({ok:true});
   }).catch(()=>{});
+  return true;
 });
 let previewSerial=0,previewQueue=Promise.resolve();
 function previewTarget(target) {
@@ -346,9 +360,9 @@ function choose(option) {
   $('click').textContent=selected.href?'Confirm opening this link':'Confirm this step';
   $('focus').textContent=input?'Type on webpage instead (closes sidebar)':region?'Focus this content':'Focus this target';
   $('focus').disabled=!!(input && (selected.readOnly || selected.disabled));
-  $('focus').setAttribute('aria-keyshortcuts',($('click').hidden && $('field-editor').hidden)?'Alt+O Alt+C':'Alt+O');
-  if(input)$('explanation').textContent=selected.readOnly?'This field is read-only.':canFill?'Type in GuideScreen, then choose Fill webpage field or press Alt+C. Filling and submitting are separate actions.':'This field requires manual entry on the webpage. Alt+Shift+G reopens GuideScreen.';
-  if(selected.dropdown)$('explanation').textContent='Choose a value with the arrow keys, then press Alt+C to apply it. The website may react to the change. No submit action is sent.';
+  $('focus').setAttribute('aria-keyshortcuts',($('click').hidden && $('field-editor').hidden)?'Alt+O Alt+C Control+Enter':'Alt+O');
+  if(input)$('explanation').textContent=selected.readOnly?'This field is read-only.':canFill?'Type in GuideScreen, then choose Fill webpage field or press Alt+C or Ctrl+Enter. Filling and submitting are separate actions.':'This field requires manual entry on the webpage. Alt+Shift+G reopens GuideScreen.';
+  if(selected.dropdown)$('explanation').textContent='Choose a value with the arrow keys, then press Alt+C or Ctrl+Enter to apply it. The website may react to the change. No submit action is sent.';
   $('reading-links').replaceChildren();
   if(region){
     $('reading-source').textContent=`Original page content from ${region.label}. These claims have not been verified. ${region.truncated?'Content was shortened. Focus the original page to read more.':''}`;
@@ -569,8 +583,10 @@ document.addEventListener('keydown',e=>{
   if(e.key!=='Enter' || !e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing)return;
   e.preventDefault();
   if(e.repeat || busy)return;
-  const button=pendingSearch && !$('search-proposal').hidden ? $('confirm-search') : $('prepare-search');
-  if(!button.disabled)button.click();
+  if(e.target===$('goal')){if(!$('prepare-search').disabled)$('prepare-search').click();return;}
+  if(pendingSearch && !$('search-proposal').hidden){if(!$('confirm-search').disabled)$('confirm-search').click();return;}
+  if(selected && !$('proposal').hidden){sidebarShortcuts.confirmStep();return;}
+  if(!$('prepare-search').disabled)$('prepare-search').click();
 });
 $('goal').addEventListener('input',()=>{revision++;controller?.abort();clearPlan({preserveTyping:true});setBusy(false);});
 for(const id of ['mode','token','screenshot','language']) {
@@ -677,6 +693,12 @@ if(canSpeak() && $('auto-read').checked)startupGreeting=formatForSpeech($('welco
 await emailTask.checkSite();
 if(startupGreeting){say('');startupGreeting='';}
 await updateAccessStatus().catch(()=>{});
+chrome.commands?.getAll?.().then(commands=>{
+  const missing=(commands || []).filter(c=>['confirm-guide-step','analyze-page'].includes(c.name) && !c.shortcut);
+  if(!missing.length)return;
+  const names=missing.map(c=>c.name==='confirm-guide-step'?'Alt+C (Confirm step)':'Alt+A (Analyze page)').join(' and ');
+  $('shortcut-status').textContent=`Chrome did not assign ${names} (another extension may be using it). Check chrome://extensions/shortcuts, or use Ctrl+Enter inside GuideScreen to confirm steps.`;
+}).catch(()=>{});
 if(settings.mode)$('mode').value=settings.mode;
 $('language').value='en-US';
 await chrome.storage.local.set({language:'en-US'});

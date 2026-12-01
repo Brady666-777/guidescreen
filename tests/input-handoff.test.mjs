@@ -25,7 +25,8 @@ test('browser confirm command routes to its window without executing webpage act
   vm.runInNewContext(await readFile(new URL('../extension/background.js',import.meta.url),'utf8'),{chrome,console});
   await command('confirm-guide-step',{windowId:4});
   await command('confirm-guide-step');
+  await command('confirm-guide-step',{windowId:-1});
   await command('other-command',{windowId:5});
   await command('analyze-page',{windowId:4});
-  assert.deepEqual(calls,[{kind:'confirm-guide-step',windowId:4},{kind:'confirm-guide-step',windowId:9},{kind:'analyze-page',windowId:4}]);
+  assert.deepEqual(calls,[{kind:'confirm-guide-step',windowId:4},{kind:'confirm-guide-step',windowId:9},{kind:'confirm-guide-step',windowId:9},{kind:'analyze-page',windowId:4}]);
 });

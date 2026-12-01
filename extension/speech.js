@@ -24,14 +24,14 @@ export function planAdvice({summary,options,results=[],elements=[],voiceAvailabl
 
 export function selectionAdvice({selected,option,region=null,canFill=false,focusDisabled=false,clickLabel='Confirm this step',explanation='',voiceAvailable=true}) {
   if(selected.dropdown && canFill){
-    return formatForSpeech(`Selected dropdown: ${selected.name}. Focus is on the choice list. Use Up and Down Arrow to choose a value, then press Alt+C to apply it without submitting. Press Escape or Alt+Z to cancel.`);
+    return formatForSpeech(`Selected dropdown: ${selected.name}. Focus is on the choice list. Use Up and Down Arrow to choose a value, then press Alt+C or Ctrl+Enter to apply it without submitting. Press Escape or Alt+Z to cancel.`);
   }
   if(selected.textInput && canFill){
-    return formatForSpeech(`Selected text field: ${selected.name}. Focus is in the text box. Type your text, then press Alt+C or Tab to Fill webpage field and press Enter. Press Alt+O to type on the webpage instead. Nothing will be submitted. Press Escape or Alt+Z to cancel.`);
+    return formatForSpeech(`Selected text field: ${selected.name}. Focus is in the text box. Type your text, then press Alt+C or Tab to Fill webpage field and press Enter, or press Ctrl+Enter. Press Alt+O to type on the webpage instead. Nothing will be submitted. Press Escape or Alt+Z to cancel.`);
   }
   if(selected.textInput || selected.dropdown){
     if(focusDisabled)return formatForSpeech(`Selected field: ${selected.name}. ${explanation} Focus is on Cancel step. Press Enter, Escape, or Alt+Z to return.`);
-    return formatForSpeech(`Selected field: ${selected.name}. This field requires manual entry on the webpage. Focus is on Type on webpage instead. Press Enter, Alt+O, or Alt+C to move to the webpage and close the sidebar, or Escape or Alt+Z to cancel. Press Alt+Shift+G to reopen GuideScreen.`);
+    return formatForSpeech(`Selected field: ${selected.name}. This field requires manual entry on the webpage. Focus is on Type on webpage instead. Press Enter, Alt+O, Alt+C, or Ctrl+Enter to move to the webpage and close the sidebar, or Escape or Alt+Z to cancel. Press Alt+Shift+G to reopen GuideScreen.`);
   }
   if(region){
     const nav=region.sources?.length
@@ -43,7 +43,7 @@ export function selectionAdvice({selected,option,region=null,canFill=false,focus
   const reasonText=reason?(/[.!?]$/.test(reason)?reason:`${reason}.`):'';
   const actionPhrase=selected.href?'open this link':'confirm';
   const voiceHint=voiceAvailable?' You can also press Alt+V and say confirm.':'';
-  return formatForSpeech(`Selected: ${option.label || selected.name}.${reasonText?` ${reasonText}`:''} Focus is on ${clickLabel}. Press Enter or Alt+C to ${actionPhrase}, Alt+O or Shift+Tab to focus without clicking, or Escape or Alt+Z to cancel.${voiceHint}`);
+  return formatForSpeech(`Selected: ${option.label || selected.name}.${reasonText?` ${reasonText}`:''} Focus is on ${clickLabel}. Press Enter or Alt+C to ${actionPhrase}, or Ctrl+Enter, Alt+O or Shift+Tab to focus without clicking, or Escape or Alt+Z to cancel.${voiceHint}`);
 }
 
 export function voiceCommand(text) {

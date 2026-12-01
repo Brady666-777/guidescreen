@@ -22,7 +22,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
 chrome.commands?.onCommand.addListener(async(command,tab)=>{
   if(!['confirm-guide-step','analyze-page'].includes(command))return;
   try{
-    const windowId=tab?.windowId ?? (await chrome.windows.getLastFocused()).id;
+    const windowId=(typeof tab?.windowId==='number' && tab.windowId>=0)?tab.windowId:(await chrome.windows.getLastFocused()).id;
     await chrome.runtime.sendMessage({kind:command,windowId});
   }catch{/* No open sidebar: do not open it or perform an action implicitly. */}
 });

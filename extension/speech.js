@@ -1,7 +1,54 @@
 // Speech output never interprets webpage text as a command.
+export function formatForSpeech(text) {
+  return String(text)
+    .replace(/\bCtrl(?=\+|\s|$)/g,'Control')
+    .replace(/\bEsc(?=\s|$|[.,!?])/g,'Escape')
+    .replace(/\b(Control|Alt|Shift)\+(?=[A-Za-z0-9])/g,'$1 plus ');
+}
+
+export function planAdvice({summary,options,results=[],elements=[],voiceAvailable=true}) {
+  const next=options.slice(0,3).map((o,i)=>`${i+1}, ${o.label || results.find(r=>r.targetId===o.targetId)?.title || elements.find(e=>e.id===o.targetId)?.name || 'Option'}`).join('. ');
+  if(!next){
+    return formatForSpeech(`${summary}\nNo further action is needed. Press Alt+Q to enter a new search or question, Alt+A to analyze again, Control+Space to pause reading, or Alt+K for shortcut help.`);
+  }
+  const maxShortcut=Math.min(options.length,9);
+  const countNote=options.length>3?`${options.length} options total. `:'';
+  const selectHint=options.length===1
+    ?'Press Alt+1 to select it, or Tab to Next steps and press Enter.'
+    :options.length<=9
+      ?`Press Alt+1 through Alt+${maxShortcut} to select an option, or Tab to Next steps, browse with Up and Down Arrow, and press Enter.`
+      :'Press Alt+1 through Alt+9 for the first nine options, or Tab to Next steps, browse with Up and Down Arrow, and press Enter.';
+  const voiceHint=voiceAvailable?' You can also press Alt+V to speak and say choose one.':'';
+  return formatForSpeech(`${summary}\n${options.length===1?'Next step':'Next steps'}: ${next}. ${countNote}${selectHint}${voiceHint} Press Control+Space to pause reading, Alt+Q for the search box, or Alt+K for shortcut help.`);
+}
+
+export function selectionAdvice({selected,option,region=null,canFill=false,focusDisabled=false,clickLabel='Confirm this step',explanation='',voiceAvailable=true}) {
+  if(selected.dropdown && canFill){
+    return formatForSpeech(`Selected dropdown: ${selected.name}. Focus is on the choice list. Use Up and Down Arrow to choose a value, then press Alt+C to apply it without submitting. Press Escape to cancel.`);
+  }
+  if(selected.textInput && canFill){
+    return formatForSpeech(`Selected text field: ${selected.name}. Focus is in the text box. Type your text, then press Alt+C or Tab to Fill webpage field and press Enter. Nothing will be submitted. Press Escape to cancel.`);
+  }
+  if(selected.textInput || selected.dropdown){
+    if(focusDisabled)return formatForSpeech(`Selected field: ${selected.name}. ${explanation} Focus is on Cancel step. Press Enter or Escape to return.`);
+    return formatForSpeech(`Selected field: ${selected.name}. This field requires manual entry on the webpage. Focus is on Type on webpage instead. Press Enter or Alt+C to move to the webpage and close the sidebar, or Escape to cancel. Press Alt+Shift+G to reopen GuideScreen.`);
+  }
+  if(region){
+    const nav=region.sources?.length
+      ?'Focus is on the overview text. Press Tab for source links or Focus this content, Alt+C to focus it on the page, Control+Space to pause reading, or Escape to close.'
+      :'Focus is on the overview text. Press Tab to Focus this content, Alt+C to focus it on the page, Control+Space to pause reading, or Escape to close.';
+    return formatForSpeech(`${region.label}. ${region.text} ${nav}`);
+  }
+  const reason=String(option.reason || '').trim();
+  const reasonText=reason?(/[.!?]$/.test(reason)?reason:`${reason}.`):'';
+  const actionPhrase=selected.href?'open this link':'confirm';
+  const voiceHint=voiceAvailable?' You can also press Alt+V and say confirm.':'';
+  return formatForSpeech(`Selected: ${option.label || selected.name}.${reasonText?` ${reasonText}`:''} Focus is on ${clickLabel}. Press Enter or Alt+C to ${actionPhrase}, Shift+Tab to focus without clicking, or Escape to cancel.${voiceHint}`);
+}
+
 export function voiceCommand(text) {
   const value=String(text).trim().replace(/[。.!！?？,，]/g,'').toLowerCase();
-  if(/^(help|shortcut help|keyboard help|show (?:me )?(?:the )?(?:help|shortcuts)|what are (?:the )?shortcuts)$/.test(value))return {kind:'help',query:''};
+  if(/^(help|shortcuts|keyboard shortcuts|read shortcuts|shortcut help|keyboard help|show (?:me )?(?:the )?(?:help|shortcuts)|what are (?:the )?shortcuts)$/.test(value))return {kind:'help',query:''};
   const help=value.match(/^(?:how do i|how can i|what(?:'s| is) the shortcut (?:for|to))\s+(.+)$/);
   if(help){const query=help[1].replace(/\b(?:this|the|an?|my)\b/g,' ').replace(/\s+/g,' ').trim();
     if(/^(send|compose|read|review) (email|draft|entire email)$/.test(query) || /^(search|search web|analyze page|analyse page|read page|stop reading|pause reading|find fields|find controls|open guidescreen)$/.test(query))return {kind:'help',query:query==='read email'?'read entire email':query.replace('analyse','analyze')};

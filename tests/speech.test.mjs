@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createReader,voiceCommand} from '../extension/speech.js';
+import {createReader,voiceCommand,formatForSpeech,planAdvice,selectionAdvice} from '../extension/speech.js';
 
 test('voice commands are explicit and ordinary requests remain goals',()=>{
  assert.deepEqual(voiceCommand('Choose one.'),{kind:'choose',index:0});
@@ -12,9 +12,53 @@ test('voice commands are explicit and ordinary requests remain goals',()=>{
  assert.deepEqual(voiceCommand('搜索确认考试日期'),{kind:'goal',text:'搜索确认考试日期'});
  assert.equal(voiceCommand('请点击删除所有文件').kind,'goal');
  assert.deepEqual(voiceCommand('What are the shortcuts?'),{kind:'help',query:''});
+ assert.deepEqual(voiceCommand('shortcuts'),{kind:'help',query:''});
+ assert.deepEqual(voiceCommand('read shortcuts'),{kind:'help',query:''});
  assert.deepEqual(voiceCommand('How do I send this email?'),{kind:'help',query:'send email'});
  assert.deepEqual(voiceCommand('How do I read my email?'),{kind:'help',query:'read entire email'});
  assert.equal(voiceCommand('How do I bake a cake?').kind,'goal');
+});
+test('formatForSpeech expands keyboard shortcuts into clear spoken words',()=>{
+ assert.equal(formatForSpeech('Press Ctrl+Enter or Alt+C. Esc cancels.'),'Press Control plus Enter or Alt plus C. Escape cancels.');
+ assert.equal(formatForSpeech('Alt+Shift+G opens GuideScreen; Ctrl+Space pauses; Shift+Tab moves back.'),'Alt plus Shift plus G opens GuideScreen; Control plus Space pauses; Shift plus Tab moves back.');
+});
+test('planAdvice and selectionAdvice give accurate focus and shortcut instructions',()=>{
+ const elements=[{id:'a',name:'Upload assignment'},{id:'b',name:'Course settings'}];
+ const spokenPlan=planAdvice({summary:'Course page summary.',options:[{targetId:'a',reason:'Upload'},{targetId:'b',reason:'Settings'}],elements,voiceAvailable:true});
+ assert.match(spokenPlan,/Alt plus 1 through Alt plus 2/);
+ assert.match(spokenPlan,/Alt plus V/);
+ assert.match(spokenPlan,/Control plus Space/);
+ assert.match(spokenPlan,/Alt plus Q/);
+ assert.match(spokenPlan,/Alt plus K/);
+ assert.ok(!/[，。（）]/.test(spokenPlan));
+
+ const emptyPlan=planAdvice({summary:'Answer ready.',options:[],elements,voiceAvailable:false});
+ assert.match(emptyPlan,/No further action is needed/);
+ assert.match(emptyPlan,/Alt plus Q/);
+ assert.match(emptyPlan,/Alt plus A/);
+
+ const linkAdvice=selectionAdvice({selected:{id:'a',name:'Hours',href:'https://lib.test/hours'},option:{reason:'Check hours'},clickLabel:'Confirm opening this link',voiceAvailable:true});
+ assert.match(linkAdvice,/Focus is on Confirm opening this link/);
+ assert.match(linkAdvice,/Enter or Alt plus C to open this link/);
+ assert.match(linkAdvice,/Shift plus Tab to focus without clicking/);
+ assert.match(linkAdvice,/Escape to cancel/);
+
+ const fieldAdvice=selectionAdvice({selected:{id:'q',name:'Search',textInput:true},option:{reason:'Search'},canFill:true});
+ assert.match(fieldAdvice,/Focus is in the text box/);
+ assert.match(fieldAdvice,/Alt plus C or Tab to Fill webpage field/);
+
+ const dropdownAdvice=selectionAdvice({selected:{id:'s',name:'Size',dropdown:true},option:{reason:'Size'},canFill:true});
+ assert.match(dropdownAdvice,/Up and Down Arrow/);
+ assert.match(dropdownAdvice,/Alt plus C/);
+
+ const passwordAdvice=selectionAdvice({selected:{id:'p',name:'Password',textInput:true,type:'password'},option:{reason:'Password'},canFill:false});
+ assert.match(passwordAdvice,/manual entry/);
+ assert.match(passwordAdvice,/Alt plus Shift plus G/);
+
+ const regionAdvice=selectionAdvice({selected:{id:'r',name:'Overview',kind:'content'},option:{reason:'Read'},region:{label:'Google AI Overview',text:'Open until 10pm.',sources:[{targetId:'a',label:'Source'}]}});
+ assert.match(regionAdvice,/Google AI Overview\. Open until 10pm\./);
+ assert.match(regionAdvice,/Alt plus C/);
+ assert.match(regionAdvice,/Control plus Space/);
 });
 test('English speech uses an English voice even when the system default is Chinese',()=>{
  let u;const english={lang:'en-US',name:'English'},chinese={lang:'zh-CN',name:'Chinese',default:true};

@@ -49,7 +49,7 @@ test('Gemini is default and uses its own credentials; OpenAI is explicit',()=>{
   const config=readConfig({GEMINI_API_KEY:'gemini-key',GEMINI_MODEL:'test-model',OPENAI_API_KEY:'other-key'});
   assert.equal(config.provider,'gemini');assert.equal(config.key,'gemini-key');
   assert.equal(readConfig({GUIDESCREEN_PROVIDER:'openai',OPENAI_API_KEY:'other-key'}).key,'other-key');
-  assert.throws(()=>readConfig({GUIDESCREEN_PROVIDER:'unknown'}));
+  assert.throws(()=>readConfig({GUIDESCREEN_PROVIDER:'unknown'}),/GUIDESCREEN_PROVIDER must be gemini or openai/);
 });
 const geminiConfig={...readConfig({GEMINI_API_KEY:'test-secret',GEMINI_MODEL:'models/test-model'}),vision:true};
 const geminiResult=text=>({ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:'internal',thought:true},{text}]}}]})});

@@ -89,6 +89,9 @@ test('keyboard-only email loop survives Compose navigation and requires explicit
   await expect(page.locator('#email-welcome')).toBeVisible();
   await expect(page.locator('#current-task')).toHaveAttribute('data-task','email');
   await expect(page.locator('#current-task #email-welcome')).toBeVisible();
+  await expect(page.locator('#current-task #goal')).toBeVisible();
+  await expect(page.locator('#current-task #prepare-search')).toBeVisible();
+  await expect(page.locator('#current-task #analyze')).toBeVisible();
   await expect(page.locator('#welcome-message')).toContainText('Welcome to GuideScreen.');
   await expect.poll(()=>page.evaluate(()=>spoken.join(''))).toContain('Welcome to GuideScreen.');
   assert.ok((await page.evaluate(()=>spoken.join(''))).includes('without a mouse.'));

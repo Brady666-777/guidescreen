@@ -75,7 +75,7 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
         tabs:{query:async()=>[{id:globalThis.activeTabId,windowId:1}],onActivated:{addListener:fn=>globalThis.tabActivated=fn},onUpdated:{addListener:()=>{}},
           update:async(id,options)=>{globalThis.navigations.push(options.url);return {id,status:'loading'};},
           get:async(id)=>({id,status:'complete',url:globalThis.navigations.at(-1)}),
-          sendMessage:async(id,request)=>{if(request.kind==='highlight' || request.kind==='clear-highlight'){globalThis.highlights.push(request.kind==='highlight'?request.target.id:null);return {ok:true,result:{}};}if(request.kind==='act'){globalThis.actionCount++;if(globalThis.changeAfterClick)snap.text='New page content after explicit confirmation';return{ok:true,result:{message:'One click sent. Task completion has not been verified.'}};}globalThis.snapshotReads=(globalThis.snapshotReads||0)+1;return {ok:true,result:structuredClone(snap)};}}
+          sendMessage:async(id,request)=>{if(request.kind==='highlight' || request.kind==='clear-highlight'){globalThis.highlights.push(request.kind==='highlight'?request.target.id:null);return {ok:true,result:{}};}if(request.kind==='act'){globalThis.actionCount++;if(globalThis.changeAfterClick)snap.text='New page content after explicit confirmation';return{ok:true,result:{message:request.action==='focus'?'Focus moved to the target.':'One click sent. Task completion has not been verified.'}};}globalThis.snapshotReads=(globalThis.snapshotReads||0)+1;return {ok:true,result:structuredClone(snap)};}}
       };
     });
     await page.goto('https://panel.guidescreen.test/panel.html');
@@ -89,13 +89,29 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     await page.keyboard.press('Alt+KeyA');
     await expect.poll(()=>page.evaluate(()=>globalThis.snapshotReads || 0)).toBeGreaterThan(readsBeforeAnalyze);
     await expect(page.locator('#overview')).toContainText('Local demo');
+    await expect(page.locator('#current-task')).toHaveAttribute('data-task','page');
+    await expect(page.locator('#current-task #goal')).toBeVisible();
+    await expect(page.locator('#current-task #prepare-search')).toBeVisible();
+    await expect(page.locator('#current-task #analyze')).toBeVisible();
+    assert.equal(await page.locator('#other-tools').evaluate(el=>el.open),false);
+    const planSpeech=await page.evaluate(()=>{for(let i=0;i<12 && lastUtterance?.onend;i++){const fn=lastUtterance.onend;lastUtterance.onend=null;fn();}return spoken.join(' ');});
+    assert.match(planSpeech,/Alt plus 1/);
+    assert.match(planSpeech,/Control plus Space/);
+    assert.ok(!/[\uFF0C\u3002\uFF08\uFF09]/.test(planSpeech));
     await page.keyboard.press('Alt+KeyQ');
     await page.locator('#goal').fill('');
     await page.keyboard.press('Alt+KeyF');
     await expect(page.locator('#current-task')).toHaveAttribute('data-task','fields');
+    await expect(page.locator('#current-task #goal')).toBeVisible();
     await expect(page.locator('#analyze')).toBeEnabled();
+    await page.keyboard.press('Alt+KeyL');
+    await expect(page.locator('#current-task')).toHaveAttribute('data-task','controls');
+    await page.locator('#other-tools').evaluate(el=>el.open=false);
+    await expect(page.locator('#current-task #goal')).toBeVisible();
+    await expect(page.locator('#other-tools #goal-form')).toHaveCount(0);
     await page.keyboard.press('Alt+KeyA');
     await expect(page.locator('#current-task')).toHaveAttribute('data-task','page');
+    await expect(page.locator('#current-task #goal')).toBeVisible();
     await expect(page.locator('#analyze')).toBeEnabled();
     // The remainder exercises every tool with the optional tools expanded.
     await page.locator('#other-tools').evaluate(el=>el.open=true);
@@ -153,9 +169,16 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     await page.locator('#voice').click();
     await page.evaluate(()=>mic.onstart());
     assert.equal(await page.locator('#microphone-setup').isVisible(),false);
+    const beforeSelectSpeech=await page.evaluate(()=>spoken.length);
     await page.evaluate(()=>mic.onresult({results:[[{transcript:'choose one'}]]}));
     assert.equal(await page.locator('#proposal').isVisible(),true);
     assert.equal(await page.evaluate(()=>actionCount),0);
+    assert.match(await page.locator('#target').textContent(),/\((?:button|heading)\)/);
+    const selectSpeech=await page.evaluate(n=>{for(let i=0;i<12 && lastUtterance?.onend;i++){const fn=lastUtterance.onend;lastUtterance.onend=null;fn();}return spoken.slice(n).join(' ');},beforeSelectSpeech);
+    assert.match(selectSpeech,/Focus is on Confirm this step/);
+    assert.match(selectSpeech,/Alt plus C/);
+    assert.match(selectSpeech,/Escape to cancel/);
+    assert.ok(!/[\uFF0C\u3002\uFF08\uFF09]/.test(selectSpeech));
     await page.locator('#stop-read').click();
     await page.locator('#auto-read').uncheck();
     assert.equal(await page.locator('#status').getAttribute('aria-live'),'polite');
@@ -217,9 +240,16 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     assert.equal(await page.evaluate(()=>navigations.length),0);
     await page.locator('#cancel-search').click();
     assert.equal(await page.evaluate(()=>navigations.length),0);
+    await page.locator('#other-tools').evaluate(el=>el.open=false);
     await page.locator('#prepare-search').click();
     await page.locator('#confirm-search').press('Control+Enter');
     await page.waitForFunction(()=>document.getElementById('choices').children.length>0);
+    await expect(page.locator('#current-task')).toHaveAttribute('data-task','page');
+    assert.equal(await page.locator('#other-tools').evaluate(el=>el.open),false);
+    await expect(page.locator('#current-task #goal')).toBeVisible();
+    await expect(page.locator('#current-task #prepare-search')).toBeVisible();
+    await expect(page.locator('#current-task #analyze')).toBeVisible();
+    await page.locator('#other-tools').evaluate(el=>el.open=true);
     assert.equal(new URL(await page.evaluate(()=>navigations[0])).searchParams.get('q'),'SFU library opening times & hours');
     assert.equal(await page.evaluate(()=>navigations.length),1);
     await page.evaluate(()=>globalThis.permit=false);
@@ -281,7 +311,9 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
       };
     });
     await page.locator('#analyze').click();
-    await page.locator('#choices button').filter({hasText:'Type in: Search catalogue'}).waitFor();
+    const fieldChoice=page.locator('#choices button').filter({hasText:'Type in: Search catalogue'});
+    await fieldChoice.waitFor();
+    assert.match(await fieldChoice.textContent(),/Type inside GuideScreen and fill this webpage field/);
     await page.locator('#list-fields').click();
     await page.locator('#fields button').filter({hasText:'Search catalogue'}).waitFor();
     assert.equal(await page.locator('#choices button').count(),0);

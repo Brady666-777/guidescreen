@@ -9,7 +9,7 @@ export function formatForSpeech(text) {
 export function planAdvice({summary,options,results=[],elements=[],voiceAvailable=true}) {
   const next=options.slice(0,3).map((o,i)=>`${i+1}, ${o.label || results.find(r=>r.targetId===o.targetId)?.title || elements.find(e=>e.id===o.targetId)?.name || 'Option'}`).join('. ');
   if(!next){
-    return formatForSpeech(`${summary}\nNo further action is needed. Press Alt+Q to enter a new search or question, Alt+A to analyze again, Control+Space to pause reading, or Alt+K for shortcut help.`);
+    return formatForSpeech(`${summary}\nNo further action is needed. Press Alt+Q to enter a new search or question, Alt+A to analyze again, Alt+R to read again, Control+Space to pause reading, Alt+S to stop reading, or Alt+K for shortcut help.`);
   }
   const maxShortcut=Math.min(options.length,9);
   const countNote=options.length>3?`${options.length} options total. `:'';
@@ -19,31 +19,31 @@ export function planAdvice({summary,options,results=[],elements=[],voiceAvailabl
       ?`Press Alt+1 through Alt+${maxShortcut} to select an option, or Tab to Next steps, browse with Up and Down Arrow, and press Enter.`
       :'Press Alt+1 through Alt+9 for the first nine options, or Tab to Next steps, browse with Up and Down Arrow, and press Enter.';
   const voiceHint=voiceAvailable?' You can also press Alt+V to speak and say choose one.':'';
-  return formatForSpeech(`${summary}\n${options.length===1?'Next step':'Next steps'}: ${next}. ${countNote}${selectHint}${voiceHint} Press Control+Space to pause reading, Alt+Q for the search box, or Alt+K for shortcut help.`);
+  return formatForSpeech(`${summary}\n${options.length===1?'Next step':'Next steps'}: ${next}. ${countNote}${selectHint}${voiceHint} Press Control+Space to pause reading, Alt+S to stop reading, Alt+Q for the search box, or Alt+K for shortcut help.`);
 }
 
 export function selectionAdvice({selected,option,region=null,canFill=false,focusDisabled=false,clickLabel='Confirm this step',explanation='',voiceAvailable=true}) {
   if(selected.dropdown && canFill){
-    return formatForSpeech(`Selected dropdown: ${selected.name}. Focus is on the choice list. Use Up and Down Arrow to choose a value, then press Alt+C to apply it without submitting. Press Escape to cancel.`);
+    return formatForSpeech(`Selected dropdown: ${selected.name}. Focus is on the choice list. Use Up and Down Arrow to choose a value, then press Alt+C to apply it without submitting. Press Escape or Alt+Z to cancel.`);
   }
   if(selected.textInput && canFill){
-    return formatForSpeech(`Selected text field: ${selected.name}. Focus is in the text box. Type your text, then press Alt+C or Tab to Fill webpage field and press Enter. Nothing will be submitted. Press Escape to cancel.`);
+    return formatForSpeech(`Selected text field: ${selected.name}. Focus is in the text box. Type your text, then press Alt+C or Tab to Fill webpage field and press Enter. Press Alt+O to type on the webpage instead. Nothing will be submitted. Press Escape or Alt+Z to cancel.`);
   }
   if(selected.textInput || selected.dropdown){
-    if(focusDisabled)return formatForSpeech(`Selected field: ${selected.name}. ${explanation} Focus is on Cancel step. Press Enter or Escape to return.`);
-    return formatForSpeech(`Selected field: ${selected.name}. This field requires manual entry on the webpage. Focus is on Type on webpage instead. Press Enter or Alt+C to move to the webpage and close the sidebar, or Escape to cancel. Press Alt+Shift+G to reopen GuideScreen.`);
+    if(focusDisabled)return formatForSpeech(`Selected field: ${selected.name}. ${explanation} Focus is on Cancel step. Press Enter, Escape, or Alt+Z to return.`);
+    return formatForSpeech(`Selected field: ${selected.name}. This field requires manual entry on the webpage. Focus is on Type on webpage instead. Press Enter, Alt+O, or Alt+C to move to the webpage and close the sidebar, or Escape or Alt+Z to cancel. Press Alt+Shift+G to reopen GuideScreen.`);
   }
   if(region){
     const nav=region.sources?.length
-      ?'Focus is on the overview text. Press Tab for source links or Focus this content, Alt+C to focus it on the page, Control+Space to pause reading, or Escape to close.'
-      :'Focus is on the overview text. Press Tab to Focus this content, Alt+C to focus it on the page, Control+Space to pause reading, or Escape to close.';
+      ?'Focus is on the overview text. Press Alt+1 through Alt+9 or Tab for source links, Alt+O or Alt+C to focus this content on the page, Control+Space to pause reading, Alt+S to stop reading, or Escape or Alt+Z to close.'
+      :'Focus is on the overview text. Press Alt+O or Alt+C to focus this content on the page, Control+Space to pause reading, Alt+S to stop reading, or Escape or Alt+Z to close.';
     return formatForSpeech(`${region.label}. ${region.text} ${nav}`);
   }
   const reason=String(option.reason || '').trim();
   const reasonText=reason?(/[.!?]$/.test(reason)?reason:`${reason}.`):'';
   const actionPhrase=selected.href?'open this link':'confirm';
   const voiceHint=voiceAvailable?' You can also press Alt+V and say confirm.':'';
-  return formatForSpeech(`Selected: ${option.label || selected.name}.${reasonText?` ${reasonText}`:''} Focus is on ${clickLabel}. Press Enter or Alt+C to ${actionPhrase}, Shift+Tab to focus without clicking, or Escape to cancel.${voiceHint}`);
+  return formatForSpeech(`Selected: ${option.label || selected.name}.${reasonText?` ${reasonText}`:''} Focus is on ${clickLabel}. Press Enter or Alt+C to ${actionPhrase}, Alt+O or Shift+Tab to focus without clicking, or Escape or Alt+Z to cancel.${voiceHint}`);
 }
 
 export function voiceCommand(text) {

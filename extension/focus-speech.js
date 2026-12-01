@@ -1,4 +1,8 @@
 const clean=value=>String(value || '').replace(/\s+/g,' ').trim();
+const speakShortcut=key=>String(key || '')
+  .replace(/\bCtrl(?=\+|$)/gi,'Control')
+  .replace(/\bEsc(?=\+|$)/gi,'Escape')
+  .replaceAll('+',' plus ');
 export function describeFocus(el){
   if(!el?.matches?.('button,input,textarea,select,summary,a[href],[role=button],[role=checkbox],[tabindex]'))return '';
   const label=clean(el.getAttribute('aria-labelledby')?.split(/\s+/).map(id=>el.ownerDocument.getElementById(id)?.textContent || '').join(' ')
@@ -18,7 +22,11 @@ export function describeFocus(el){
   if(el.getAttribute('aria-expanded')!==null)parts.push(el.getAttribute('aria-expanded')==='true'?'expanded':'collapsed');
   if(el.disabled || el.getAttribute('aria-disabled')==='true')parts.push('unavailable');
   const shortcut=el.getAttribute('aria-keyshortcuts');
-  if(shortcut && !label.toLowerCase().includes(shortcut.toLowerCase()))parts.push(shortcut.replaceAll('+',' plus '));
+  if(shortcut){
+    const labelNorm=label.toLowerCase().replace(/\bctrl\+/g,'control+').replace(/\besc\b/g,'escape');
+    const extra=shortcut.split(/\s+/).filter(Boolean).filter(k=>!labelNorm.includes(k.toLowerCase()));
+    if(extra.length)parts.push(extra.map(speakShortcut).join(' or '));
+  }
   return parts.join('. ');
 }
 

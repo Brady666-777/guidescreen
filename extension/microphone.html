@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GuideScreen microphone setup</title><link rel="stylesheet" href="panel.css"></head>
 <body><main><h1>Enable your microphone</h1>
-<p>Press Enable microphone, then choose Allow in Chrome’s permission prompt.</p>
+<p>Press Enable microphone (Alt+M), then choose Allow in Chrome’s permission prompt.</p>
 <p>This checks microphone access and immediately releases it. It does not record or upload audio. When you use Speak in the sidebar, Chrome’s speech recognition service may process audio online.</p>
-<button id="enable" class="primary">Enable microphone</button>
+<button id="enable" class="primary" aria-keyshortcuts="Alt+M" title="Enable microphone (Alt+M)">Enable microphone (Alt+M)</button>
 <p id="result" role="status" aria-live="polite">Ready to request microphone access.</p>
-<p>After access is enabled, close this setup tab, return to your webpage, and press Speak in GuideScreen.</p>
+<p>After access is enabled, close this setup tab, return to your webpage, and press Alt+V or Speak in GuideScreen.</p>
 <script type="module" src="microphone.js"></script></main></body></html>

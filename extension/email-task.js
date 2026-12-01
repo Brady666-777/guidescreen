@@ -39,7 +39,7 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
     $('email-text').value=drafts.get(state.draftId+':'+which) ?? (which==='recipient'?'':state[which]);
     $('email-options').replaceChildren();
     $('email-text').focus();
-    announce(`Enter ${which==='body'?'your message':which}. Review the text, then choose Apply to Gmail draft. This does not send.`);
+    announce(`Enter ${which==='body'?'your message':which}. Review the text, then press Alt+C or Control+Enter to apply to Gmail draft. Press Escape or Alt+Shift+P to pause. This does not send.`);
   }
   function menu(){
     clearSend();
@@ -48,14 +48,14 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
     const next=!state.recipients.length?'recipient':!state.subject.trim()?'subject':!state.body.trim()?'body':null;
     buttons(next?[[`Enter ${next==='body'?'message':next}`,()=>showEditor(next)],['Review current draft',review],['Edit another field',editMenu]]:[['Review draft',review],['Edit a field',editMenu],['Keep as draft',finish],['Review and send',prepareSend]]);
     $('email-options').firstElementChild?.focus();
-    announce(next?`Draft checked. Next: enter ${next==='body'?'message':next}. Choose an option.`:'Message fields are present. Alt+4: review and send. You will review the recipients and message before a separate final send confirmation. You can also review, edit, or keep the draft.');
+    announce(next?`Draft checked. Next: enter ${next==='body'?'message':next}. Press Alt+1 to enter ${next==='body'?'message':next}, Alt+2 to review, or Alt+3 to edit another field.`:'Message fields are present. Alt+1: review draft. Alt+2: edit a field. Alt+3: keep as draft. Alt+4: review and send. You will review the recipients and message before a separate final send confirmation.');
   }
-  function editMenu(){clearSend();buttons([['Add recipient',()=>showEditor('recipient')],['Edit subject',()=>showEditor('subject')],['Edit message',()=>showEditor('body')],['Back',menu]]);$('email-options').firstElementChild?.focus();announce('Choose the field to edit. Existing text is shown before replacement.');}
+  function editMenu(){clearSend();buttons([['Add recipient',()=>showEditor('recipient')],['Edit subject',()=>showEditor('subject')],['Edit message',()=>showEditor('body')],['Back',menu]]);$('email-options').firstElementChild?.focus();announce('Choose the field to edit: Alt+1 add recipient, Alt+2 edit subject, Alt+3 edit message, or Alt+4 back. Existing text is shown before replacement.');}
   async function request(action,extra={}){
     const token=serial;
     const [tab]=await api.tabs.query({active:true,currentWindow:true});
     if(token!==serial || !active)throw Error('Draft operation stopped.');
-    if(tab?.id!==tabId)throw Error('The active tab changed. Return to Gmail and check drafts again. Your text is retained.');
+    if(tab?.id!==tabId)throw Error('The active tab changed. Return to Gmail and press Alt+D to check drafts again. Your text is retained.');
     const reply=await api.tabs.sendMessage(tabId,{scope:'guidescreen-draft',action,documentId:doc,draftId:state?.draftId,...extra},{frameId:0});
     if(!reply?.ok)throw Error(reply?.error || 'Gmail did not respond.');
     return reply.result;
@@ -72,8 +72,8 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
     const result=await request('inspect');if(token!==serial)return;
     clearSend();doc=result.documentId;state=null;$('email-editor').hidden=true;$('email-confirm').hidden=true;
     if(result.drafts.length===1)selectDraft(result.drafts[0]);
-    else if(result.drafts.length>1){buttons(result.drafts.map((d,i)=>[`Draft ${i+1}: ${d.subject || 'No subject'}`,()=>selectDraft(d)]));announce('Multiple drafts are open. Select the draft you want to edit.');}
-    else{buttons([['Open Compose',()=>{pending='open';$('email-confirm').textContent='Confirm opening Compose (Alt+C)';$('email-confirm').hidden=false;$('email-confirm').focus();announce('Confirm opening a new compose window.');}]]);announce('No compose window found. Choose Open Compose, then confirm.');}
+    else if(result.drafts.length>1){buttons(result.drafts.map((d,i)=>[`Draft ${i+1}: ${d.subject || 'No subject'}`,()=>selectDraft(d)]));announce(`Multiple drafts are open. Press Alt+1 through Alt+${Math.min(result.drafts.length,9)} to select the draft you want to edit.`);}
+    else{buttons([['Open Compose',()=>{pending='open';$('email-confirm').textContent='Confirm opening Compose (Alt+C)';$('email-confirm').hidden=false;$('email-confirm').focus();announce('Confirm opening a new compose window with Alt+C or Control+Enter.');}]]);announce('No compose window found. Press Alt+1 to choose Open Compose, then press Alt+C to confirm.');}
   }
   async function review(){await run(async()=>{const token=serial;const next=await request('review');if(token!==serial)return;state=next;showReview(false);});}
   async function readEntireEmail(){
@@ -84,7 +84,7 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
   }
   function showReview(done){
     clearSend();$('email-editor').hidden=true;$('email-confirm').hidden=true;
-    const text=`Recipients: ${state.recipients.join(', ') || 'Missing'}.\nSubject: ${state.subject || 'Missing'}.\nMessage:\n${state.body || 'Missing'}\nAttachments have not been verified. Choose Send email to review the final confirmation.`;
+    const text=`Recipients: ${state.recipients.join(', ') || 'Missing'}.\nSubject: ${state.subject || 'Missing'}.\nMessage:\n${state.body || 'Missing'}\nAttachments have not been verified. Press Alt+3 to review final send confirmation, or Alt+4 to read the entire email.`;
     $('email-review').textContent=text;$('email-review').hidden=false;
     announce((done?'Draft text verified on Gmail. This step did not send. Gmail server saving has not been verified.\n':'Review your draft.\n')+text);
     buttons(done?[['Edit draft',editMenu],['Review draft',review],['Review and send',prepareSend],['Read entire email',readEntireEmail]]:[['Edit a field',editMenu],['Keep as draft',finish],['Send email',prepareSend],['Read entire email',readEntireEmail]]);
@@ -93,7 +93,7 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
     const token=serial;const next=await request('prepare-send');if(token!==serial)return;
     state=next;showReview(false);sendToken=next.sendToken;
     $('email-options').replaceChildren();$('email-send-confirm').hidden=false;
-    announce('Final confirmation. Recipients: '+state.recipients.join(', ')+'. Subject: '+state.subject+'. Message: '+state.body+'. Attachments have not been verified. To send now, press Alt+Shift+S or activate Send this email now. Alt+C will not send.');
+    announce('Final confirmation. Recipients: '+state.recipients.join(', ')+'. Subject: '+state.subject+'. Message: '+state.body+'. Attachments have not been verified. To send now, press Alt+Shift+S or activate Send this email now. Press Escape or Alt+Z to cancel sending. Alt+C will not send.');
   });}
   $('email-send-now').addEventListener('click',()=>{
     if(!active || busy || !sendToken)return;
@@ -113,7 +113,7 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
     const token=serial;active=true;$('email-work').hidden=false;$('email-review').hidden=true;
     const [tab]=await api.tabs.query({active:true,currentWindow:true});
     if(token!==serial || !active)return;
-    if(!tab?.id || !/^https:\/\/mail\.google\.com\//.test(tab.url || ''))throw Error('Open Gmail through GuideScreen first, then start the email draft guide.');
+    if(!tab?.id || !/^https:\/\/mail\.google\.com\//.test(tab.url || ''))throw Error('Open Gmail through GuideScreen first, then press Alt+E to start the email draft guide.');
     tabId=tab.id;pageURL=tab.url.split('#')[0];state=null;
     await api.scripting.executeScript({target:{tabId,frameIds:[0]},files:['gmail-draft.js']});
     if(token!==serial || !active)return;
@@ -128,19 +128,19 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
   }));
   $('email-confirm').addEventListener('click',()=>{if(pending!=='open')return;pending=null;run(async()=>{const token=serial;const next=await request('open');if(token!==serial)return;selectDraft(next);});});
   function pause(){dismissOffer();clearSend();serial++;busy=false;active=false;pending=null;$('email-work').inert=false;$('email-work').hidden=true;}
-  $('email-pause').addEventListener('click',()=>{pause();announce('Draft guide paused. Unsubmitted text remains in this sidebar until it closes. Any action already dispatched may still finish.');});
+  $('email-pause').addEventListener('click',()=>{pause();announce('Draft guide paused. Press Alt+E to reopen it. Unsubmitted text remains in this sidebar until it closes. Any action already dispatched may still finish.');});
   api.tabs.onActivated.addListener(()=>{pause();queueMicrotask(checkSite);});
   api.tabs.onUpdated.addListener((id,change)=>{if(change.url && !isGmail(change.url))offered.delete(id);if(change.status==='complete' || change.url)checkSite();});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkSite();});
   api.tabs.onUpdated.addListener(async(id,change)=>{
     if(!active || id!==tabId || !['loading','complete'].includes(change.status) && !change.url)return;
-    if(change.url && change.url.split('#')[0]!==pageURL){pause();announce('The page changed. Restart the email guide to verify the draft.');return;}
+    if(change.url && change.url.split('#')[0]!==pageURL){pause();announce('The page changed. Press Alt+E to restart the email guide and verify the draft.');return;}
     const token=serial;
     try{
       const reply=await api.tabs.sendMessage(tabId,{scope:'guidescreen-draft',action:'identity'},{frameId:0});
       if(token!==serial || !active)return;
-      if(!reply?.ok || reply.result.documentId!==doc){pause();announce('Gmail reloaded. Restart the email guide; your unsubmitted text is retained.');}
-    }catch{if(token===serial && active){pause();announce('The Gmail document connection changed. Restart the email guide.');}}
+      if(!reply?.ok || reply.result.documentId!==doc){pause();announce('Gmail reloaded. Press Alt+E to restart the email guide; your unsubmitted text is retained.');}
+    }catch{if(token===serial && active){pause();announce('The Gmail document connection changed. Press Alt+E to restart the email guide.');}}
   });
   document.addEventListener('keydown',e=>{
     if(document.hidden || $('command-menu')?.open || e.isComposing)return;
@@ -152,7 +152,7 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
       if(e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && digit){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)chooseOffer(Number(digit)-1);return;}
     }
     if(!active)return;
-    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();if(sendToken){clearSend();showReview(false);return;}pause();announce('Email guide paused. Any action already dispatched may still finish.');return;}
+    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();if(sendToken){clearSend();showReview(false);return;}pause();announce('Email guide paused. Press Alt+E to reopen it. Any action already dispatched may still finish.');return;}
     if(e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code==='KeyS'){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat && !busy && sendToken)$('email-send-now').click();return;}
     if(e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && digit){
       e.preventDefault();e.stopImmediatePropagation();if(!e.repeat && !busy)$('email-options').children[Number(digit)-1]?.click();
@@ -164,5 +164,5 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
       else announce('Review the draft and choose Send email. Only the final Send button or Alt+Shift+S sends.');
     }
   },true);
-  return {pause,checkSite,setAutoOffer,handlesTab:id=>active && tabId===id,get offering(){return offerVisible();},choose:index=>{if(offerVisible()){chooseOffer(index);return;}if(active && !busy)$('email-options').children[index]?.click();},get active(){return active;},confirm:()=>active && !busy?(!$('email-editor').hidden?$('email-apply'):!$('email-confirm').hidden?$('email-confirm'):null):null};
+  return {pause,checkSite,setAutoOffer,handlesTab:id=>active && tabId===id,get offering(){return offerVisible();},choose:index=>{if(offerVisible()){chooseOffer(index);return;}if(active && !busy)$('email-options').children[index]?.click();},get active(){return active;},confirm:()=>active && !busy?(!$('email-editor').hidden?$('email-apply'):!$('email-confirm').hidden?$('email-confirm'):null):null,cancel:()=>active && !busy?(!$('email-send-confirm').hidden?$('email-cancel-send'):$('email-pause')):null};
 }

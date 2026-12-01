@@ -71,14 +71,24 @@ chrome.permissions.onRemoved?.addListener(()=>updateAccessStatus().catch(()=>{})
 let snapshot, boundTab, selected, revision = 0, controller, recognition, busy = false;
 let emailTask;
 let pendingSearch=null,selectedFormFieldId=null,selectedLocal=false;
-const sidebarShortcuts=installShortcuts({say:text=>say(formatForSpeech(text),true),confirm:()=>{
-  if(emailTask?.active)return emailTask.confirm();
-  if(busy)return null;
-  if(pendingSearch && !$('search-proposal').hidden)return $('confirm-search');
-  if(!selected || $('proposal').hidden)return null;
-  if(!$('field-editor').hidden)return $('fill-field');
-  return $('click').hidden?$('focus'):$('click');
-}});
+const sidebarShortcuts=installShortcuts({
+  say:text=>say(formatForSpeech(text),true),
+  confirm:()=>{
+    if(emailTask?.active)return emailTask.confirm();
+    if(busy)return null;
+    if(pendingSearch && !$('search-proposal').hidden)return $('confirm-search');
+    if(!selected || $('proposal').hidden)return null;
+    if(!$('field-editor').hidden)return $('fill-field');
+    return $('click').hidden?$('focus'):$('click');
+  },
+  cancel:()=>{
+    if(emailTask?.active)return emailTask.cancel();
+    if(busy)return null;
+    if(pendingSearch && !$('search-proposal').hidden)return $('cancel-search');
+    if(selected && !$('proposal').hidden)return $('cancel');
+    return null;
+  }
+});
 chrome.runtime?.onMessage?.addListener((message,sender)=>{
   if(!['confirm-guide-step','analyze-page'].includes(message.kind) || sender.id!==chrome.runtime.id || sender.tab || !canSpeak())return;
   chrome.windows.getCurrent().then(window=>{
@@ -108,7 +118,7 @@ const events = [], startedAt = Date.now();
 const record = (type, extra = {}) => events.push({elapsedMs: Date.now()-startedAt,type,...extra});
 const status = (text, spoken=formatForSpeech(text)) => { $('status').textContent = text; say(spoken); };
 emailTask=installEmailTask({say:(text,manual)=>say(text,manual),canOffer:()=>!busy && canSpeak(),onCheckMail:()=>findPageControls({filter:'Inbox'}),prepare:()=>{controller?.abort();revision++;clearPlan();setBusy(false);}});
-function clearProposal() {selectedLocal=false;selected = null;selectedFormFieldId=null;$('form-actions').replaceChildren();$('field-text').value=''; $('proposal').hidden = true;previewTarget(null);}
+function clearProposal() {selectedLocal=false;selected = null;selectedFormFieldId=null;$('form-actions').replaceChildren();$('field-text').value='';$('focus').setAttribute('aria-keyshortcuts','Alt+O'); $('proposal').hidden = true;previewTarget(null);}
 $('fill-field').addEventListener('click',async()=>{
   if(busy || !(selected?.textInput || selected?.dropdown) || selected.type==='password')return;
   const target=selected,before=snapshot,tabId=boundTab,run=++revision,text=$('field-text').value;
@@ -129,9 +139,15 @@ $('fill-field').addEventListener('click',async()=>{
       if(actions.length===1){choose(option(actions[0]));$('click').textContent=`Confirm: ${actions[0].label} (Alt+C)`;}
       else if(actions.length){
         $('fill-status').textContent='Text filled. Choose a suggestion or action below, then confirm.';
-        for(const action of actions){const button=document.createElement('button');button.textContent=`Choose form action: ${action.label}`;button.addEventListener('click',()=>choose(option(action)));$('form-actions').append(button);}
+        actions.forEach((action,i)=>{
+          const button=document.createElement('button');
+          button.textContent=`Choose form action: ${action.label}`;
+          if(i<9)button.setAttribute('aria-keyshortcuts',`Alt+${i+1}`);
+          button.addEventListener('click',()=>choose(option(action)));
+          $('form-actions').append(button);
+        });
         $('form-actions').querySelector('button').focus();
-        status('Text filled. Focus is on the first form action. Press Enter to select an action, then press Alt+C to confirm. Nothing was submitted.');
+        status(`Text filled. Focus is on the first form action. Press Alt+1 through Alt+${Math.min(actions.length,9)} or Enter to select an action, then press Alt+C to confirm. Nothing was submitted.`);
       }else {
         const refreshed=snapshot.elements.find(e=>e.id===target.id);
         if(refreshed){selected=refreshed;$('fill-status').textContent='Text filled. Use Find page controls (Alt+L) to refresh delayed address suggestions or find Search. Nothing was submitted.';}
@@ -149,17 +165,18 @@ function renderFields(){
   $('fields').replaceChildren();
   const fields=snapshot.elements.filter(e=>e.textInput || e.dropdown);
   $('fields-status').textContent=fields.length?`${fields.length} detected text fields. Hidden fields and embedded frames may not be included.`:'No visible text fields detected on this page.';
-  for(const field of fields){
+  fields.forEach((field,i)=>{
     const button=document.createElement('button');
     button.textContent=`${field.name} (${field.type || field.tag})${field.readOnly?' — read-only':field.disabled?' — disabled':''}`;
     if(field.placeholder)button.append(` — Hint: ${field.placeholder}`);
     if(field.required)button.append(' — required');
     button.disabled=field.readOnly || field.disabled;
     button.dataset.targetId=field.id;
+    if(i<9)button.setAttribute('aria-keyshortcuts',`Alt+${i+1}`);
     button.addEventListener('focus',()=>previewTarget(field));
     button.addEventListener('click',()=>choose({targetId:field.id,reason:'You selected this text field from the page.'}));
     $('fields').append(button);
-  }
+  });
 }
 $('list-fields').addEventListener('click',async()=>{
   controller?.abort();const run=++revision;clearPlan();setBusy(true);
@@ -168,8 +185,9 @@ $('list-fields').addEventListener('click',async()=>{
     if(run!==revision)return;
     if((await currentTab()).id!==tab.id)throw Error('The tab changed. Find fields again.');
     snapshot=next;boundTab=tab.id;renderFields();
-    status(snapshot.elements.some(e=>e.textInput || e.dropdown)
-      ?'Fields ready. Focus is on the first field. Use Up and Down Arrow or Tab to browse, Enter to select, enter a value, then press Alt+C to fill without submitting. No AI request was sent.'
+    const fieldCount=snapshot.elements.filter(e=>e.textInput || e.dropdown).length;
+    status(fieldCount
+      ?`Fields ready. Focus is on the first field. Press ${fieldCount===1?'Alt+1':`Alt+1 through Alt+${Math.min(fieldCount,9)}`}, or use Up and Down Arrow or Tab to browse and Enter to select. Enter a value, then press Alt+C to fill without submitting. No AI request was sent.`
       :'No supported fields detected. Press Alt+L to find page controls for buttons and links. No AI request was sent.');
   }catch(error){if(run===revision)status(error.message);}
   finally{if(run===revision){setBusy(false);($('fields').querySelector('button:not(:disabled)') || $('list-fields')).focus();}}
@@ -193,13 +211,14 @@ function renderPageControls(){
   const size=8;controlsPage=Math.min(controlsPage,Math.max(0,Math.ceil(matches.length/size)-1));
   const shown=matches.slice(controlsPage*size,(controlsPage+1)*size);
   $('page-controls').replaceChildren();
-  for(const target of shown){
+  shown.forEach((target,i)=>{
     const button=document.createElement('button');button.textContent=target.name+' ('+target.role+')'+(target.disabled?' — disabled':'');button.disabled=target.disabled;
     button.dataset.targetId=target.id;
+    button.setAttribute('aria-keyshortcuts',`Alt+${i+1}`);
     button.addEventListener('focus',()=>previewTarget(target));
     button.addEventListener('click',()=>choose({targetId:target.id,local:true,reason:'You selected this page control locally. Confirm to activate it. No AI analysis will run.'}));
     $('page-controls').append(button);
-  }
+  });
   $('controls-prev').hidden=controlsPage===0;$('controls-next').hidden=(controlsPage+1)*size>=matches.length;
   $('controls-status').textContent=scope+'. '+(matches.length?'Showing '+(controlsPage*size+1)+'–'+(controlsPage*size+shown.length)+' of '+matches.length+'.':'No matching controls. Try another view or search by name.')+(snapshot?.truncated?' Some page targets may be missing.':'');
 }
@@ -214,7 +233,10 @@ async function findPageControls({filter=''}={}){
     if(run!==revision)return;
     if((await currentTab()).id!==tab.id)throw Error('The tab changed. Find page controls again.');
     snapshot=next;boundTab=tab.id;controlsPage=0;$('controls-filter').value=filter;renderPageControls();
-    status($('controls-status').textContent+' No AI request was sent. Focus is in the filter box. Type to filter, press Tab to a control and Enter to select, then Alt+C to confirm.');
+    const shownCount=$('page-controls').children.length;
+    const pickHint=shownCount?`Press ${shownCount===1?'Alt+1':`Alt+1 through Alt+${shownCount}`} or Tab to a control and Enter to select, then Alt+C to confirm.`:'Try another view or search by name.';
+    const pageHint=!$('controls-next').hidden?' Press Alt+N for more controls.':'';
+    status(`${$('controls-status').textContent} No AI request was sent. Focus is in the filter box. Type to filter. ${pickHint}${pageHint}`);
   }catch(error){if(run===revision)status(error.message);}
   finally{if(run===revision){setBusy(false);$('controls-filter').focus();}}
 }
@@ -232,7 +254,7 @@ $('read-page-text').addEventListener('click',async()=>{
     $('summary-title').textContent='Page text — no AI summary';
     $('overview').textContent=page.text;
     $('context').textContent=`${page.title} · Extracted main-document text${page.truncated?' · Limited to 200,000 characters':''}`;
-    $('status').textContent=page.truncated?'Reading extracted text. This page exceeds the reading limit; some text is omitted.':'Reading page text without AI. Hidden, unloaded and embedded content may be missing.';
+    $('status').textContent=page.truncated?'Reading extracted text. This page exceeds the reading limit; some text is omitted. Press Ctrl+Space to pause, Alt+S to stop reading, or Alt+R to read again.':'Reading page text without AI. Hidden, unloaded and embedded content may be missing. Press Ctrl+Space to pause, Alt+S to stop reading, or Alt+R to read again.';
     spokenPlan=(page.truncated?'This page exceeds the reading limit. Some text is omitted.\n':'')+page.text;
     say(spokenPlan,true);record('read_page_text');
   }catch(error){if(run===revision)status(error.message);}
@@ -268,7 +290,7 @@ async function prepareSearch() {
     if(run!==revision)return;
     pendingSearch={query,tabId:tab.id};
     $('search-query').textContent=query;$('search-proposal').hidden=false;
-    status(`Search for: ${query}. Focus is on Confirm search. Press Enter, Ctrl+Enter, or Alt+C to search, or Escape to cancel.${SpeechRecognition?' You can also press Alt+V and say confirm.':''}`);$('confirm-search').focus();
+    status(`Search for: ${query}. Focus is on Confirm search. Press Enter, Ctrl+Enter, or Alt+C to search, or Escape or Alt+Z to cancel.${SpeechRecognition?' You can also press Alt+V and say confirm.':''}`);$('confirm-search').focus();
   }catch(error){status(error.message);}
 }
 async function confirmSearch() {
@@ -324,15 +346,19 @@ function choose(option) {
   $('click').textContent=selected.href?'Confirm opening this link':'Confirm this step';
   $('focus').textContent=input?'Type on webpage instead (closes sidebar)':region?'Focus this content':'Focus this target';
   $('focus').disabled=!!(input && (selected.readOnly || selected.disabled));
+  $('focus').setAttribute('aria-keyshortcuts',($('click').hidden && $('field-editor').hidden)?'Alt+O Alt+C':'Alt+O');
   if(input)$('explanation').textContent=selected.readOnly?'This field is read-only.':canFill?'Type in GuideScreen, then choose Fill webpage field or press Alt+C. Filling and submitting are separate actions.':'This field requires manual entry on the webpage. Alt+Shift+G reopens GuideScreen.';
   if(selected.dropdown)$('explanation').textContent='Choose a value with the arrow keys, then press Alt+C to apply it. The website may react to the change. No submit action is sent.';
   $('reading-links').replaceChildren();
   if(region){
     $('reading-source').textContent=`Original page content from ${region.label}. These claims have not been verified. ${region.truncated?'Content was shortened. Focus the original page to read more.':''}`;
     $('reading-text').textContent=region.text;
+    let linkIndex=0;
     for(const source of region.sources){
       if(!snapshot.elements.some(e=>e.id===source.targetId))continue;
       const button=document.createElement('button');button.textContent=source.label;
+      if(linkIndex<9)button.setAttribute('aria-keyshortcuts',`Alt+${linkIndex+1}`);
+      linkIndex++;
       button.addEventListener('click',()=>choose({targetId:source.targetId,reason:'This link appears in the Google AI Overview. Open it to read the source.'}));
       $('reading-links').append(button);
     }
@@ -380,7 +406,7 @@ function render(plan) {
     button.addEventListener('click',()=>choose(option));
     $('choices').append(button);
   }
-  if (!options.length) status('No reliable next step found. Change your goal or navigate the original page.');
+  if (!options.length) status('No reliable next step found. Change your goal with Alt+Q or navigate the original page.');
   spokenPlan=planAdvice({summary:plan.summary,options,results,elements:snapshot.elements,voiceAvailable:!!SpeechRecognition});
   say(spokenPlan);
 }
@@ -423,7 +449,7 @@ async function analyze({allowScreenshot=true}={}) {
     }
     if (run !== revision) return;
     if ((await currentTab()).id !== boundTab) throw new Error('The tab changed. Analyze the page again.');
-    status(`${change} Suggestions are ready. Choose a step, then confirm to act.`);
+    status(`${change} Suggestions are ready. Choose a step, then confirm with Alt+C.`);
     render(validatePlan(plan,snapshot));
     if(captureWarning){
       $('context').textContent+=' · Text-only analysis';
@@ -473,7 +499,7 @@ async function act(action) {
         await analyze({allowScreenshot:false});return;
       }
       $('context').textContent = `${after.title} · Keyboard focus: ${after.focus?.name || 'No focused control'}`;
-      status(`${result.message} ${compareSnapshots(before,after)} ${local?'Press Alt+L to find page controls and continue without AI.':'Select Check the page again or press Alt+A for new suggestions.'}`);
+      status(`${result.message} ${compareSnapshots(before,after)} ${local?'Press Alt+L to find page controls and continue without AI.':'Press Alt+G to check the page again or Alt+A to analyze for new suggestions.'}`);
     } catch {if (run === revision) status(`${result.message} Could not inspect the new page. Switch to it, press Alt+Shift+G, and press Alt+A to analyze again.`);}
   } catch(error) { if(run === revision) {pageEntryMode=false;clearPlan();status(error.message);$('stop').focus();record('action_error');} }
   finally {if (run === revision) setBusy(false);}
@@ -520,12 +546,22 @@ document.addEventListener('keydown',e=>{
     // character through a keyboard layout or input method. Numpad is optional.
     const digit=e.code.match(/^(?:Digit|Numpad)([1-9])$/)?.[1] || (!e.code && /^[1-9]$/.test(e.key)?e.key:null);
     if(digit){
-      e.preventDefault();if(!e.repeat && !busy && displayOptions[Number(digit)-1])choose(displayOptions[Number(digit)-1]);return;
+      e.preventDefault();
+      if(e.repeat || busy)return;
+      const index=Number(digit)-1;
+      if(!$('proposal').hidden && $('form-actions').children[index]){$('form-actions').children[index].click();return;}
+      if(!$('proposal').hidden && !$('reading').hidden && $('reading-links').children[index]){$('reading-links').children[index].click();return;}
+      if(displayOptions[index]){choose(displayOptions[index]);return;}
+      const task=$('current-task')?.dataset.task;
+      if(task==='fields'){const btn=$('fields').children[index];if(btn && !btn.disabled)btn.click();return;}
+      if(task==='controls'){const btn=$('page-controls').children[index];if(btn && !btn.disabled)btn.click();return;}
+      return;
     }
   }
   if(e.key==='Escape'){
     e.preventDefault();
     if(selected && !busy){reader.stop();recognition?.abort();$('cancel').click();}
+    else if(pendingSearch && !$('search-proposal').hidden && !busy){$('cancel-search').click();}
     else stop();
     return;
   }
@@ -611,7 +647,7 @@ else $('voice').addEventListener('click',()=>{
     if(recognition!==session || run!==revision || e.error==='aborted')return;
     if(e.error==='not-allowed')$('microphone-setup').hidden=false;
     const errors={
-      'not-allowed':'Microphone access was not allowed. Select Enable microphone, allow access in the setup tab, then return here and press Alt+V or Speak.',
+      'not-allowed':'Microphone access was not allowed. Press Alt+M or select Enable microphone, allow access in the setup tab, then return here and press Alt+V or Speak.',
       'audio-capture':'Chrome could not access your microphone. Check your microphone connection and Windows microphone settings, then try again.',
       'no-speech':'No speech was detected. Press Alt+V or Speak and say one phrase near your microphone.',
       'network':'The browser speech service could not connect. Check your internet connection and try again, or press Alt+Q to type your search or question.',
@@ -637,7 +673,7 @@ if(typeof settings.continueReading==='boolean')$('continue-reading').checked=set
 if(['0.8','1','1.2','1.5'].includes(settings.speechRate))$('speech-rate').value=settings.speechRate;
 syncReading();
 // Combine the greeting with Gmail's arrival prompt so neither cuts off the other.
-if(canSpeak() && $('auto-read').checked)startupGreeting=$('welcome-message').textContent;
+if(canSpeak() && $('auto-read').checked)startupGreeting=formatForSpeech($('welcome-message').textContent);
 await emailTask.checkSite();
 if(startupGreeting){say('');startupGreeting='';}
 await updateAccessStatus().catch(()=>{});
@@ -670,5 +706,5 @@ document.addEventListener('input',event=>{
     echo([...inserted].map(char=>names[char] || char).join(', '));
 });
 
-focusSpeech=installFocusSpeech({enabled:()=>canSpeak() && $('speak-focus').checked && !recognition,speak:text=>say(text,true),stop:()=>{typingEcho=false;reader.stop();}});
+focusSpeech=installFocusSpeech({enabled:()=>canSpeak() && $('speak-focus').checked && !recognition,speak:text=>say(formatForSpeech(text),true),stop:()=>{typingEcho=false;reader.stop();}});
 $('speak-focus').addEventListener('change',()=>{focusSpeech.cancel();reader.stop();chrome.storage.local.set({speakFocus:$('speak-focus').checked});});

@@ -28,6 +28,7 @@ test('planAdvice and selectionAdvice give accurate focus and shortcut instructio
  assert.match(spokenPlan,/Alt plus 1 through Alt plus 2/);
  assert.match(spokenPlan,/Alt plus V/);
  assert.match(spokenPlan,/Control plus Space/);
+ assert.match(spokenPlan,/Alt plus S to stop reading/);
  assert.match(spokenPlan,/Alt plus Q/);
  assert.match(spokenPlan,/Alt plus K/);
  assert.ok(!/[，。（）]/.test(spokenPlan));
@@ -36,29 +37,37 @@ test('planAdvice and selectionAdvice give accurate focus and shortcut instructio
  assert.match(emptyPlan,/No further action is needed/);
  assert.match(emptyPlan,/Alt plus Q/);
  assert.match(emptyPlan,/Alt plus A/);
+ assert.match(emptyPlan,/Alt plus R/);
+ assert.match(emptyPlan,/Alt plus S/);
 
  const linkAdvice=selectionAdvice({selected:{id:'a',name:'Hours',href:'https://lib.test/hours'},option:{reason:'Check hours'},clickLabel:'Confirm opening this link',voiceAvailable:true});
  assert.match(linkAdvice,/Focus is on Confirm opening this link/);
  assert.match(linkAdvice,/Enter or Alt plus C to open this link/);
- assert.match(linkAdvice,/Shift plus Tab to focus without clicking/);
- assert.match(linkAdvice,/Escape to cancel/);
+ assert.match(linkAdvice,/Alt plus O or Shift plus Tab to focus without clicking/);
+ assert.match(linkAdvice,/Escape or Alt plus Z to cancel/);
 
  const fieldAdvice=selectionAdvice({selected:{id:'q',name:'Search',textInput:true},option:{reason:'Search'},canFill:true});
  assert.match(fieldAdvice,/Focus is in the text box/);
  assert.match(fieldAdvice,/Alt plus C or Tab to Fill webpage field/);
+ assert.match(fieldAdvice,/Alt plus O to type on the webpage/);
+ assert.match(fieldAdvice,/Escape or Alt plus Z to cancel/);
 
  const dropdownAdvice=selectionAdvice({selected:{id:'s',name:'Size',dropdown:true},option:{reason:'Size'},canFill:true});
  assert.match(dropdownAdvice,/Up and Down Arrow/);
  assert.match(dropdownAdvice,/Alt plus C/);
+ assert.match(dropdownAdvice,/Escape or Alt plus Z to cancel/);
 
  const passwordAdvice=selectionAdvice({selected:{id:'p',name:'Password',textInput:true,type:'password'},option:{reason:'Password'},canFill:false});
  assert.match(passwordAdvice,/manual entry/);
+ assert.match(passwordAdvice,/Alt plus O/);
  assert.match(passwordAdvice,/Alt plus Shift plus G/);
 
  const regionAdvice=selectionAdvice({selected:{id:'r',name:'Overview',kind:'content'},option:{reason:'Read'},region:{label:'Google AI Overview',text:'Open until 10pm.',sources:[{targetId:'a',label:'Source'}]}});
  assert.match(regionAdvice,/Google AI Overview\. Open until 10pm\./);
- assert.match(regionAdvice,/Alt plus C/);
+ assert.match(regionAdvice,/Alt plus 1 through Alt plus 9/);
+ assert.match(regionAdvice,/Alt plus O or Alt plus C/);
  assert.match(regionAdvice,/Control plus Space/);
+ assert.match(regionAdvice,/Alt plus S/);
 });
 test('English speech uses an English voice even when the system default is Chinese',()=>{
  let u;const english={lang:'en-US',name:'English'},chinese={lang:'zh-CN',name:'Chinese',default:true};

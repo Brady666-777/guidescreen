@@ -177,7 +177,8 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     const selectSpeech=await page.evaluate(n=>{for(let i=0;i<12 && lastUtterance?.onend;i++){const fn=lastUtterance.onend;lastUtterance.onend=null;fn();}return spoken.slice(n).join(' ');},beforeSelectSpeech);
     assert.match(selectSpeech,/Focus is on Confirm this step/);
     assert.match(selectSpeech,/Alt plus C/);
-    assert.match(selectSpeech,/Escape to cancel/);
+    assert.match(selectSpeech,/Alt plus O/);
+    assert.match(selectSpeech,/Escape or Alt plus Z to cancel/);
     assert.ok(!/[\uFF0C\u3002\uFF08\uFF09]/.test(selectSpeech));
     await page.locator('#stop-read').click();
     await page.locator('#auto-read').uncheck();
@@ -473,7 +474,8 @@ test('microphone setup releases audio immediately and allows retry after denial'
   await page.waitForFunction(()=>document.querySelector('#result').textContent.includes('denied'));
   assert.equal(await page.locator('#enable').isEnabled(),true);
   await page.evaluate(()=>globalThis.micDenied=false);
-  await page.locator('#enable').click();
+  assert.equal(await page.locator('#enable').getAttribute('aria-keyshortcuts'),'Alt+M');
+  await page.keyboard.press('Alt+KeyM');
   await page.waitForFunction(()=>document.querySelector('#result').textContent.includes('access enabled'));
   assert.equal(await page.evaluate(()=>tracksStopped),1);
   assert.deepEqual(await page.evaluate(()=>micConstraints),{audio:true,video:false});

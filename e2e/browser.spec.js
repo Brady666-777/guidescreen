@@ -1,4 +1,4 @@
-import {test} from '@playwright/test';
+import {test,expect} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {readFile,mkdir} from 'node:fs/promises';
@@ -44,6 +44,11 @@ test('real browser: extraction, stable target IDs, one click, stale target rejec
     assert.equal((await send({...command,action:'focus',snapshotId:c.snapshotId,target:input})).ok,false);
     const d=(await send({kind:'snapshot'})).result;
     assert.equal((await send({...command,action:'focus',snapshotId:d.snapshotId,target:d.elements.find(e=>e.name==='Password')})).ok,false);
+    await page.evaluate(()=>{const p=document.createElement('p');p.textContent='Original page text. '.repeat(1600);document.body.append(p);});
+    const raw=(await send({kind:'read-text'})).result;
+    assert.ok(raw.text.length>24000);
+    assert.equal(raw.truncated,false);
+    assert.ok(!raw.text.includes('NEVER_SEND'));
 });
 test('panel in Chrome: goal, keyboard options, explicit confirmation and status feedback', async({page})=>{
     await page.setViewportSize({width:420,height:1300});
@@ -51,7 +56,7 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('https://panel.guidescreen.test/**',async route=>{
       const name=new URL(route.request().url()).pathname.slice(1)||'panel.html';
-      if(!['panel.html','panel.css','panel.js','core.js','page-access.js','search.js','speech.js','capture.js','focus.js'].includes(name))return route.fulfill({status:404,body:''});
+      if(!['panel.html','panel.css','panel.js','core.js','page-access.js','search.js','speech.js','capture.js','focus.js','focus-speech.js','task-layout.js','shortcuts.js','email-task.js'].includes(name))return route.fulfill({status:404,body:''});
       await route.fulfill({body:await readFile(new URL(`../extension/${name}`,import.meta.url)),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html'});
     });
     await page.addInitScript(()=>{
@@ -64,10 +69,10 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
       globalThis.testSnap=snap;
       globalThis.chrome={
         runtime:{sendMessage:async message=>chrome.tabs.sendMessage(message.tabId,message.request)},
-        storage:{local:{get:async()=>JSON.parse(localStorage.getItem('settings') || '{"mode":"demo","language":"zh-CN"}'),set:async values=>localStorage.setItem('settings',JSON.stringify({...JSON.parse(localStorage.getItem('settings') || '{"mode":"demo"}'),...values}))},session:{get:async()=>({token:'legacy-session-code'}),set:async()=>{}}},
+        storage:{local:{get:async()=>JSON.parse(localStorage.getItem('settings') || '{"mode":"demo","language":"zh-CN","speakFocus":false}'),set:async values=>localStorage.setItem('settings',JSON.stringify({...JSON.parse(localStorage.getItem('settings') || '{"mode":"demo"}'),...values}))},session:{get:async()=>({token:'legacy-session-code'}),set:async()=>{}}},
         scripting:{executeScript:async()=>{}},
         permissions:{contains:async()=>!!globalThis.browsingGranted,remove:async()=>{globalThis.browsingGranted=false;return true;},request:async args=>{if(args.origins.includes('https://*/*')){globalThis.browsingGranted=globalThis.permit;return globalThis.permit;}return globalThis.delayPermission?new Promise(resolve=>globalThis.permissionResolve=resolve):globalThis.permit;}},
-        tabs:{query:async()=>[{id:globalThis.activeTabId,windowId:1}],onActivated:{addListener:()=>{}},onUpdated:{addListener:()=>{}},
+        tabs:{query:async()=>[{id:globalThis.activeTabId,windowId:1}],onActivated:{addListener:fn=>globalThis.tabActivated=fn},onUpdated:{addListener:()=>{}},
           update:async(id,options)=>{globalThis.navigations.push(options.url);return {id,status:'loading'};},
           get:async(id)=>({id,status:'complete',url:globalThis.navigations.at(-1)}),
           sendMessage:async(id,request)=>{if(request.kind==='highlight' || request.kind==='clear-highlight'){globalThis.highlights.push(request.kind==='highlight'?request.target.id:null);return {ok:true,result:{}};}if(request.kind==='act'){globalThis.actionCount++;if(globalThis.changeAfterClick)snap.text='New page content after explicit confirmation';return{ok:true,result:{message:'One click sent. Task completion has not been verified.'}};}globalThis.snapshotReads=(globalThis.snapshotReads||0)+1;return {ok:true,result:structuredClone(snap)};}}
@@ -75,6 +80,26 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     });
     await page.goto('https://panel.guidescreen.test/panel.html');
     await page.waitForFunction(()=>document.querySelector('#token').value==='legacy-session-code');
+    await expect(page.locator('#current-task')).toHaveAttribute('data-task','search');
+    await expect(page.locator('#current-task #goal')).toBeVisible();
+    assert.equal(await page.locator('#other-tools').evaluate(el=>el.open),false);
+    assert.equal(await page.locator('#help').evaluate(el=>el.open),false);
+    await page.locator('#goal').fill('order food');
+    const readsBeforeAnalyze=await page.evaluate(()=>globalThis.snapshotReads || 0);
+    await page.keyboard.press('Alt+KeyA');
+    await expect.poll(()=>page.evaluate(()=>globalThis.snapshotReads || 0)).toBeGreaterThan(readsBeforeAnalyze);
+    await expect(page.locator('#overview')).toContainText('Local demo');
+    await page.keyboard.press('Alt+KeyQ');
+    await page.locator('#goal').fill('');
+    await page.keyboard.press('Alt+KeyF');
+    await expect(page.locator('#current-task')).toHaveAttribute('data-task','fields');
+    await expect(page.locator('#analyze')).toBeEnabled();
+    await page.keyboard.press('Alt+KeyA');
+    await expect(page.locator('#current-task')).toHaveAttribute('data-task','page');
+    await expect(page.locator('#analyze')).toBeEnabled();
+    // The remainder exercises every tool with the optional tools expanded.
+    await page.locator('#other-tools').evaluate(el=>el.open=true);
+    await page.locator('#help').evaluate(el=>el.open=true);
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('settings')).token),'legacy-session-code');
     await page.locator('#setup').evaluate(el=>el.open=true);
     await page.locator('#grant-browsing').click();
@@ -87,10 +112,27 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Access not granted'));
     assert.equal(await page.evaluate(()=>browsingGranted),false);
     await page.evaluate(()=>globalThis.permit=true);
+    await page.keyboard.press('Alt+KeyK');
+    assert.equal(await page.locator('#command-menu').evaluate(el=>el.open),true);
+    assert.equal(await page.locator('#command-list option').count(),await page.locator('main button,main input,main textarea,main select,main summary').count()-1);
+    await page.locator('#command-filter').fill('Search terms or an optional question');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#goal').evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Alt+KeyC');
+    assert.match(await page.locator('#shortcut-status').textContent(),/not available/);
     await page.locator('#prepare-search').click();
     await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Enter a search query'));
     assert.equal(await page.evaluate(()=>navigations.length),0);
-    await page.locator('#analyze').click();
+    await page.evaluate(()=>{globalThis.savedFetch=window.fetch;window.fetch=()=>{throw Error('Raw reading must not contact the model');};});
+    await page.keyboard.press('Alt+KeyB');
+    await page.waitForFunction(()=>document.querySelector('#summary-title').textContent==='Page text — no AI summary');
+    assert.equal(await page.locator('#overview').textContent(),'Assignments and course settings');
+    assert.equal(await page.locator('#choices button').count(),0);
+    assert.equal(await page.evaluate(()=>spoken.at(-1)),'Assignments and course settings');
+    await page.locator('#read-again').click();
+    assert.equal(await page.evaluate(()=>spoken.at(-1)),'Assignments and course settings');
+    await page.evaluate(()=>window.fetch=globalThis.savedFetch);
+    await page.keyboard.press('Alt+KeyA');
     await page.locator('#choices button').first().waitFor();
     assert.equal(await page.locator('#goal').inputValue(),'');
     await page.locator('#goal').fill('Upload assignment');await page.locator('#analyze').click();
@@ -120,12 +162,11 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     // Tab traverses the whole sidebar; only its outer boundaries wrap.
     const choices=page.locator('#choices button');
     const choiceCount=await choices.count();
-    await page.locator('#list-fields').focus();await page.keyboard.press('Shift+Tab');
-    assert.equal(await page.evaluate(()=>document.activeElement.tagName),'SUMMARY');
-    await page.keyboard.press('Tab');
-    assert.equal(await page.locator('#list-fields').evaluate(el=>el===document.activeElement),true);
+    await choices.first().focus();
+    await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');
+    assert.equal(await choices.first().evaluate(el=>el===document.activeElement),true);
     await choices.last().focus();await page.keyboard.press('Tab');
-    assert.equal(await page.locator('#focus').evaluate(el=>el===document.activeElement),true);
+    assert.equal(await page.locator('#open-commands').evaluate(el=>el===document.activeElement),true);
     await page.keyboard.press('Shift+Tab');
     assert.equal(await choices.last().evaluate(el=>el===document.activeElement),true);
     await page.keyboard.press('Alt+Digit2');
@@ -228,7 +269,14 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
       testSnap.searchResults=[];testSnap.contentRegions=[];
       const original=chrome.tabs.sendMessage;
       chrome.tabs.sendMessage=async(id,request)=>{
-        if(request.kind==='act'){globalThis.inputAction=request.action;return {ok:true,result:{textInput:true,message:'Search catalogue field focused. Type directly into the webpage. Press Alt+Shift+G to return to GuideScreen. Nothing was submitted.'}};}
+        if(request.kind==='act'){
+          globalThis.inputAction=request.action;
+          if(request.action==='fill'){
+            testSnap.elements.push({id:'submit-search',name:'Search',tag:'button',role:'button',type:'submit'});
+            return {ok:true,result:{filled:true,message:'Text filled. Nothing was submitted.',snapshot:structuredClone(testSnap),formActions:[{targetId:'submit-search',label:'Search',formFieldId:'search-input'}]}};
+          }
+          return {ok:true,result:{message:'One click sent.'}};
+        }
         return original(id,request);
       };
     });
@@ -241,11 +289,49 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     assert.match(await page.locator('#focus').textContent(),/Type on webpage instead/);
     assert.equal(await page.locator('#click').isVisible(),false);
     assert.equal(await page.locator('#field-text').evaluate(el=>el===document.activeElement),true);
+    await page.locator('#speak-typed').check();
+    await page.locator('#field-text').focus();
+    const echoStart=await page.evaluate(()=>spoken.length);
+    await page.keyboard.type('hello ');
+    await page.evaluate(()=>{for(let i=0;i<6;i++)lastUtterance.onend?.();});
+    assert.deepEqual(await page.evaluate(n=>spoken.slice(n),echoStart),['h','e','l','l','o','space']);
+    await page.keyboard.type('world');
+    await page.evaluate(()=>{for(let i=0;i<5;i++)lastUtterance.onend?.();});
+    await page.locator('#fill-field').focus();
+    assert.equal(await page.evaluate(()=>spoken.at(-1)),'d');
+    await page.locator('#speak-typed').uncheck();
+    const speechCount=await page.evaluate(()=>spoken.length);
+    await page.locator('#field-text').fill('silent ');
+    await page.locator('#fill-field').focus();
+    assert.equal(await page.evaluate(()=>spoken.length),speechCount);
     await page.locator('#field-text').fill('Example search');
-    await page.locator('#fill-field').click();
+    await page.locator('#list-fields').focus();await page.keyboard.press('Alt+KeyT');
+    assert.equal(await page.locator('#field-text').evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Alt+KeyC');
     await page.waitForFunction(()=>globalThis.inputAction==='fill');
     assert.equal(await page.locator('#field-text').inputValue(),'');
     assert.match(await page.locator('#status').textContent(),/Nothing was submitted/);
+    assert.equal(await page.locator('#click').textContent(),'Confirm: Search (Alt+C)');
+    assert.equal(await page.locator('#click').evaluate(el=>el===document.activeElement),true);
+    assert.equal(await page.evaluate(()=>inputAction),'fill');
+    await page.keyboard.press('Alt+KeyC');
+    await page.waitForFunction(()=>inputAction==='click' && !document.querySelector('#analyze').disabled);
+    await page.locator('#speak-typed').check();
+    await page.keyboard.press('Alt+KeyK');
+    const commandEchoStart=await page.evaluate(()=>spoken.length);
+    await page.keyboard.type('ab ');
+    await page.evaluate(()=>{for(let i=0;i<3;i++)lastUtterance.onend?.();});
+    assert.deepEqual(await page.evaluate(n=>spoken.slice(n),commandEchoStart),['a','b','space']);
+    await page.keyboard.press('Escape');
+    const privateEchoStart=await page.evaluate(()=>spoken.length);
+    await page.locator('#token').evaluate(el=>el.dispatchEvent(new InputEvent('input',{data:'secret',inputType:'insertText',bubbles:true})));
+    assert.equal(await page.evaluate(()=>spoken.length),privateEchoStart);
+    await page.locator('#speak-typed').uncheck();
+    await page.keyboard.press('Alt+KeyK');
+    const helpSpeechStart=await page.evaluate(()=>spoken.length);
+    await page.keyboard.type('silent');
+    assert.equal(await page.evaluate(()=>spoken.length),helpSpeechStart);
+    await page.keyboard.press('Escape');
     await page.locator('#token').evaluate(el=>{el.value='saved-code';el.dispatchEvent(new Event('change'));});
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem('settings')).token==='saved-code');
     await page.reload();
@@ -255,6 +341,84 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     await page.reload();
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem('settings')).language==='en-US');
     assert.equal(await page.locator('#token').inputValue(),'');
+    // Local controls: keyboard discovery, explicit confirmation, no model follow-up.
+    await page.evaluate(()=>{
+      testSnap.elements=[{id:'size',name:'Size',tag:'select',role:'select',dropdown:true,selectedIndex:0,options:[{index:0,label:'Medium',disabled:false},{index:1,label:'Large',disabled:false}]},{id:'notes',name:'Notes',tag:'textarea',role:'textarea',textInput:true}];
+      const original=chrome.tabs.sendMessage;
+      chrome.tabs.sendMessage=async(id,request)=>{
+        if(request.kind==='act' && request.target.id==='size'){
+          globalThis.chosenSize=request.optionIndex;
+          return {ok:true,result:{message:'Selection applied.',snapshot:structuredClone(testSnap),nextField:testSnap.elements[1],formActions:[]}};
+        }
+        return original(id,request);
+      };
+    });
+    await page.keyboard.press('Alt+KeyF');
+    await page.locator('#fields button').filter({hasText:'Size'}).click();
+    await expect(page.locator('#field-select')).toBeFocused();
+    await page.keyboard.press('ArrowDown');await page.keyboard.press('Alt+KeyC');
+    await expect(page.locator('#field-label')).toHaveText('Text for Notes');
+    assert.equal(await page.evaluate(()=>chosenSize),1);
+    await expect(page.locator('#field-text')).toBeFocused();
+    await page.evaluate(()=>{testSnap.elements=[{id:'compose',name:'Compose',tag:'div',role:'button'},{id:'disabled',name:'Unavailable',tag:'button',role:'button',disabled:true},{id:'heading',name:'Inbox',tag:'h1',role:'heading'}];globalThis.localFetches=0;window.fetch=()=>{localFetches++;throw Error('Local controls must not call AI');};globalThis.changeAfterClick=true;document.querySelector('#mode').value='api';});
+    await page.keyboard.press('Alt+KeyF');
+    await page.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('No supported fields'));
+    await page.keyboard.press('Alt+KeyL');
+    await page.locator('#page-controls button').first().waitFor();
+    assert.equal(await page.locator('#controls-filter').evaluate(el=>el===document.activeElement),true);
+    assert.equal(await page.locator('#page-controls button').count(),1);
+    await page.locator('#controls-view').selectOption('all');
+    assert.equal(await page.locator('#page-controls button').count(),2);
+    assert.equal(await page.locator('#page-controls button').last().isDisabled(),true);
+    await page.locator('#controls-filter').focus();
+    await page.keyboard.type('Compose');
+    assert.equal(await page.locator('#page-controls button').count(),1);
+    const beforeLocal=await page.evaluate(()=>actionCount);
+    await page.keyboard.press('Tab');await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(()=>actionCount),beforeLocal);
+    assert.match(await page.locator('#target').textContent(),/Compose/);
+    await page.keyboard.press('Alt+KeyC');
+    await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('continue without AI'));
+    assert.equal(await page.evaluate(()=>actionCount),beforeLocal+1);
+    assert.equal(await page.evaluate(()=>localFetches),0);
+    await page.locator('#controls-filter').fill('missing');
+    assert.equal(await page.locator('#page-controls button').count(),0);
+    await page.keyboard.press('Alt+KeyX');
+    assert.equal(await page.locator('#page-controls button').count(),0);
+    await page.evaluate(()=>{testSnap.controlScope={id:'draft-dialog',label:'New Message'};testSnap.elements=[...Array.from({length:12},(_,i)=>({id:'d'+i,name:'Draft action '+i,role:'button',tag:'button',dialogId:'draft-dialog'})),{id:'archive',name:'Archive inbox',role:'button',tag:'button'},{id:'help',name:'Help link',role:'link',tag:'a'}];});
+    await page.locator('#controls-view').selectOption('suggested');
+    await page.keyboard.press('Alt+KeyL');
+    await page.waitForFunction(()=>document.querySelector('#controls-status').textContent.includes('Current dialog: New Message'));
+    assert.equal(await page.locator('#page-controls button').count(),8);
+    assert.ok(!(await page.locator('#page-controls').innerText()).includes('Archive inbox'));
+    await page.locator('#controls-next').click();
+    assert.equal(await page.locator('#page-controls button').count(),4);
+    assert.equal(await page.locator('#page-controls button').first().evaluate(el=>el===document.activeElement),true);
+    await page.locator('#controls-filter').fill('Archive');
+    assert.equal(await page.locator('#page-controls button').count(),1);
+    assert.match(await page.locator('#page-controls').innerText(),/Archive inbox/);
+    await page.locator('#controls-filter').fill('');
+    await page.locator('#controls-view').selectOption('links');
+    assert.equal(await page.locator('#page-controls button').count(),1);
+    assert.match(await page.locator('#page-controls').innerText(),/Help link/);
+    // Closing/hiding the sidebar must cancel speech without speaking a warning.
+    await page.locator('#setup').evaluate(el=>el.open=true);
+    await page.locator('#auto-read').check();
+    await page.locator('#speak-typed').check();
+    const speechBeforeHide=await page.evaluate(()=>spoken.length);
+    const cancelsBeforeHide=await page.evaluate(()=>speechCancels);
+    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));tabActivated();document.getElementById('goal').dispatchEvent(new InputEvent('input',{data:'x',inputType:'insertText',bubbles:true}));document.getElementById('repeat').click();});
+    await page.waitForTimeout(120);
+    assert.equal(await page.evaluate(()=>spoken.length),speechBeforeHide);
+    assert.ok(await page.evaluate(()=>speechCancels)>cancelsBeforeHide);
+    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));});
+    assert.equal(await page.evaluate(()=>spoken.length),speechBeforeHide);
+    await page.locator('#repeat').click();
+    await page.waitForFunction(n=>spoken.length>n,speechBeforeHide);
+    const beforePagehide=await page.evaluate(()=>spoken.length);
+    await page.evaluate(()=>{window.dispatchEvent(new Event('pagehide'));tabActivated();document.getElementById('repeat').click();});
+    await page.waitForTimeout(120);
+    assert.equal(await page.evaluate(()=>spoken.length),beforePagehide);
     assert.deepEqual(errors,[]);
 });
 
@@ -405,4 +569,110 @@ test('fill sets native input value without focus or submission and detects rejec
   await page.locator('#q').evaluate(el=>el.addEventListener('input',()=>setTimeout(()=>el.value='rejected',10)));
   assert.equal((await send(command(second,'Search','replacement'))).ok,false);
   assert.equal(await page.evaluate(()=>submits),0);
+});
+
+test('filled fields expose only their own enabled form submit buttons and require a separate click',async({page})=>{
+ await page.route('https://forms.test/**',r=>r.fulfill({body:'<form id="search"><label>Query<input id="q"></label><input type="submit" value="Search"><button type="button">Help</button><button disabled>Disabled</button></form><form id="other"><button>Buy now</button></form><input id="outside" aria-label="Live filter"><button form="search" id="external">Advanced search</button>',contentType:'text/html'}));
+ await page.goto('https://forms.test/');
+ await page.evaluate(()=>{globalThis.chrome={runtime:{id:'test',onMessage:{addListener:fn=>globalThis.listener=fn}}};globalThis.submits=0;document.querySelector('#search').onsubmit=e=>{e.preventDefault();submits++;};});
+ await page.addScriptTag({path:fileURLToPath(new URL('../extension/content.js',import.meta.url))});
+ const send=request=>page.evaluate(request=>new Promise(resolve=>listener({scope:'guidescreen',...request},{id:'test'},resolve)),request);
+ const s=(await send({kind:'snapshot'})).result;
+ const response=await send({kind:'act',action:'fill',target:s.elements.find(e=>e.name==='Query'),text:'hoodie',documentId:s.documentId,snapshotId:s.snapshotId,url:s.url});
+ assert.equal(response.ok,true);
+ const {snapshot:fresh,formActions}=response.result;
+ assert.deepEqual(formActions.map(a=>a.label),['Search','Advanced search']);
+ assert.equal(await page.evaluate(()=>submits),0);
+ const action=formActions[0];
+ const command={kind:'act',action:'click',target:fresh.elements.find(e=>e.id===action.targetId),formFieldId:action.formFieldId,documentId:fresh.documentId,snapshotId:fresh.snapshotId,url:fresh.url};
+ await page.locator('input[type=submit]').evaluate(el=>el.setAttribute('form','other'));
+ assert.equal((await send(command)).ok,false);
+ await page.locator('input[type=submit]').evaluate(el=>el.removeAttribute('form'));
+ assert.equal((await send(command)).ok,true);
+ assert.equal(await page.evaluate(()=>submits),1);
+ assert.equal((await send(command)).ok,false);
+ const next=(await send({kind:'snapshot'})).result;
+ const standalone=await send({kind:'act',action:'fill',target:next.elements.find(e=>e.name==='Live filter'),text:'hello',documentId:next.documentId,snapshotId:next.snapshotId,url:next.url});
+ assert.deepEqual(standalone.result.formActions,[]);
+});
+
+
+test('Gmail-style Compose and search outside a crowded main region remain actionable',async({page})=>{
+  await page.route('https://mail-fixture.test/**',r=>r.fulfill({body:'<html></html>',contentType:'text/html'}));
+  await page.goto('https://mail-fixture.test/');
+  await page.setContent('<header><input type="search" aria-label="Search mail"></header><div class="aic"><div class="z0"><div class="T-I T-I-KE L3" role="button" tabindex="0" jsaction="click:compose" gh="cm">Compose</div></div></div><main>'+Array.from({length:300},(_,i)=>'<div tabindex="0">Message '+i+'</div>').join('')+'</main>');
+  await page.evaluate(()=>{globalThis.chrome={runtime:{id:'test',onMessage:{addListener:fn=>globalThis.listener=fn}}};globalThis.composeClicks=0;document.querySelector('[gh=cm]').addEventListener('click',()=>composeClicks++);});
+  await page.addScriptTag({path:fileURLToPath(new URL('../extension/content.js',import.meta.url))});
+  const send=request=>page.evaluate(request=>new Promise(resolve=>listener({scope:'guidescreen',...request},{id:'test'},resolve)),request);
+  const s=(await send({kind:'snapshot'})).result;
+  const compose=s.elements.find(e=>e.name==='Compose');
+  assert.ok(compose,'Compose must not be displaced by the first 250 message controls');
+  assert.ok(s.elements.some(e=>e.name==='Search mail' && e.textInput));
+  assert.equal(s.truncated,true);
+  assert.equal(await page.evaluate(()=>composeClicks),0);
+  const request={kind:'act',action:'click',target:compose,documentId:s.documentId,snapshotId:s.snapshotId,url:s.url};
+  assert.equal((await send(request)).ok,true);
+  assert.equal(await page.evaluate(()=>composeClicks),1);
+  assert.equal((await send(request)).ok,false);
+});
+
+
+test('rich message body is a field and accepts plain multiline text without sending',async({page})=>{
+  await page.route('https://compose-fixture.test/**',r=>r.fulfill({body:'<html></html>',contentType:'text/html'}));
+  await page.goto('https://compose-fixture.test/');
+  await page.setContent('<div role="main">Inbox</div><div role="dialog" aria-label="New Message"><div role="textbox" contenteditable="true" aria-label="Message Body"><div>Existing draft</div></div><div contenteditable="true" aria-label="Read only" aria-readonly="true">Keep</div><button id="send">Send</button></div>');
+  await page.evaluate(()=>{globalThis.chrome={runtime:{id:'test',onMessage:{addListener:fn=>globalThis.listener=fn}}};globalThis.sent=0;globalThis.inputs=0;document.querySelector('#send').onclick=()=>sent++;document.querySelector('[aria-label="Message Body"]').addEventListener('input',()=>inputs++);});
+  await page.addScriptTag({path:fileURLToPath(new URL('../extension/content.js',import.meta.url))});
+  const send=request=>page.evaluate(request=>new Promise(resolve=>listener({scope:'guidescreen',...request},{id:'test'},resolve)),request);
+  const s=(await send({kind:'snapshot'})).result;
+  const body=s.elements.find(e=>e.name==='Message Body');
+  assert.ok(body?.textInput);assert.equal(body.type,'contenteditable');
+  assert.equal(s.controlScope.label,'New Message');assert.equal(body.dialogId,s.controlScope.id);
+  assert.ok(!s.elements.some(e=>e.name==='Existing draft'));
+  const text='Dear team,\n\nA <script>literal</script> message.\nThank you\n';
+  const result=await send({kind:'act',action:'fill',target:body,text,documentId:s.documentId,snapshotId:s.snapshotId,url:s.url});
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.equal(await page.locator('[aria-label="Message Body"]').innerText(),text);
+  assert.equal(await page.locator('[aria-label="Message Body"] script').count(),0);
+  assert.equal(await page.evaluate(()=>sent),0);assert.equal(await page.evaluate(()=>inputs),1);
+  assert.deepEqual(result.result.formActions,[]);
+  const fresh=result.result.snapshot,readonly=fresh.elements.find(e=>e.name==='Read only');
+  assert.equal(readonly.readOnly,true);
+  assert.equal((await send({kind:'act',action:'fill',target:readonly,text:'replace',documentId:fresh.documentId,snapshotId:fresh.snapshotId,url:fresh.url})).ok,false);
+  await page.locator('[aria-label="Message Body"]').evaluate(el=>el.addEventListener('input',()=>el.textContent='Rejected'));
+  assert.equal((await send({kind:'act',action:'fill',target:fresh.elements.find(e=>e.name==='Message Body'),text:'new draft',documentId:fresh.documentId,snapshotId:fresh.snapshotId,url:fresh.url})).ok,false);
+});
+
+test('native dropdowns and form guidance verify values without submitting',async({page})=>{
+ await page.route('https://form-guide.test/**',r=>r.fulfill({body:'<form><label>Email<input type="email" required></label><label>Size<select required><option value="">Choose</option><option value="m">Medium</option><option value="l">Large</option><option disabled>Unavailable</option></select></label><label>Notes<textarea></textarea></label><button>Submit</button></form><form><label>Other<input></label></form>',contentType:'text/html'}));
+ await page.goto('https://form-guide.test/');
+ await page.evaluate(()=>{globalThis.chrome={runtime:{id:'test',onMessage:{addListener:fn=>globalThis.listener=fn}}};globalThis.submits=0;document.querySelector('form').onsubmit=e=>{e.preventDefault();submits++;};});
+ await page.addScriptTag({path:fileURLToPath(new URL('../extension/content.js',import.meta.url))});
+ const send=request=>page.evaluate(request=>new Promise(resolve=>listener({scope:'guidescreen',...request},{id:'test'},resolve)),request);
+ let s=(await send({kind:'snapshot'})).result;
+ const fill=(name,text,optionIndex)=>send({kind:'act',action:'fill',target:s.elements.find(e=>e.name===name),documentId:s.documentId,snapshotId:s.snapshotId,url:s.url,text,optionIndex});
+ let reply=await fill('Email','invalid');assert.equal(reply.ok,true);assert.ok(reply.result.validationMessage);s=reply.result.snapshot;
+ reply=await fill('Email','reader@example.org');assert.equal(reply.result.nextField.name,'Size');s=reply.result.snapshot;
+ assert.equal((await fill('Size','',3)).ok,false);
+ reply=await fill('Size','',2);assert.equal(reply.ok,true);assert.equal(reply.result.nextField.name,'Notes');assert.equal(await page.locator('select').inputValue(),'l');s=reply.result.snapshot;
+ await page.locator('select option').nth(1).evaluate(el=>el.textContent='Changed choice');
+ assert.equal((await fill('Size','',1)).ok,false);
+ s=(await send({kind:'snapshot'})).result;
+ reply=await fill('Notes','Please deliver after noon.');assert.equal(reply.result.nextField,null);assert.equal(reply.result.formActions.length,1);
+ assert.equal(await page.evaluate(()=>submits),0);
+});
+
+test('address input outside a form exposes suggestions and nearby Search without activating either',async({page})=>{
+ await page.route('https://address.test/**',r=>r.fulfill({body:'<div><label>Address<input role="combobox" aria-controls="suggestions"></label><button aria-label="Current location">Locate</button><button aria-label="Search">Go</button><ul id="suggestions" role="listbox" hidden><li role="option">123 Example Street</li></ul></div><button>Unrelated search</button>',contentType:'text/html'}));
+ await page.goto('https://address.test/');
+ await page.evaluate(()=>{globalThis.chrome={runtime:{id:'test',onMessage:{addListener:fn=>globalThis.listener=fn}}};globalThis.clicks=0;document.querySelector('[aria-label=Search]').onclick=()=>clicks++;document.querySelector('[role=option]').onclick=()=>{document.querySelector('input').value='123 Example Street';document.querySelector('ul').hidden=true;};});
+ await page.addScriptTag({path:fileURLToPath(new URL('../extension/content.js',import.meta.url))});
+ const send=request=>page.evaluate(request=>new Promise(resolve=>listener({scope:'guidescreen',...request},{id:'test'},resolve)),request);
+ let s=(await send({kind:'snapshot'})).result;
+ const fill=()=>send({kind:'act',action:'fill',text:'123 Example',target:s.elements.find(e=>e.name==='Address'),documentId:s.documentId,snapshotId:s.snapshotId,url:s.url});
+ let reply=await fill();assert.equal(reply.ok,true);assert.deepEqual(reply.result.formActions.map(a=>a.label),['Search']);assert.equal(reply.result.formActions[0].nearby,true);assert.equal(await page.evaluate(()=>clicks),0);
+ await page.evaluate(()=>{document.querySelector('input').oninput=()=>document.querySelector('ul').hidden=false;});
+ s=(await send({kind:'snapshot'})).result;reply=await fill();assert.equal(reply.result.formActions[0].suggestion,true);s=reply.result.snapshot;
+ const suggestion=s.elements.find(e=>e.role==='option');assert.ok(suggestion);
+ const clicked=await send({kind:'act',action:'click',target:suggestion,documentId:s.documentId,snapshotId:s.snapshotId,url:s.url});assert.equal(clicked.ok,true);assert.equal(await page.locator('input').inputValue(),'123 Example Street');assert.equal(await page.evaluate(()=>clicks),0);
 });

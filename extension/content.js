@@ -11,26 +11,32 @@
     highlightHost?.remove();highlightHost=null;
     return {message:'Highlight cleared.'};
   }
-  const selector = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab],[tabindex],h1,h2,h3,h4,h5,h6,[role=heading],main,nav,section[aria-label],[role=region],[role=main],table';
+  const selector = '[contenteditable],[role=textbox],a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=option],[role=tab],[tabindex],h1,h2,h3,h4,h5,h6,[role=heading],main,nav,section[aria-label],[role=region],[role=main],table';
   const clean = (value, max = 200) => String(value || '').replace(/\s+/g, ' ').trim().slice(0, max);
   const visible = el => {
     const style = getComputedStyle(el);
     return el.isConnected && !el.closest('[hidden],[inert],[aria-hidden=true]') && style.visibility !== 'hidden' && style.display !== 'none' && el.getClientRects().length > 0;
   };
+  const richInput = el => el.isContentEditable && !el.parentElement?.isContentEditable;
+  const labelText=label=>{const copy=label.cloneNode(true);copy.querySelectorAll('input,textarea,select').forEach(control=>control.remove());return copy.textContent;};
   const name = el => clean(
     el.getAttribute('aria-labelledby')?.split(/\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ') ||
-    el.getAttribute('aria-label') || Array.from(el.labels || []).map(l => l.textContent).join(' ') ||
-    (el.matches('input,textarea,select') ? el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') : el.innerText || el.getAttribute('title')) || 'Unnamed control'
+    el.getAttribute('aria-label') || Array.from(el.labels || []).map(labelText).join(' ') ||
+    (el.matches('input,textarea,select') || el.isContentEditable ? el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || (el.isContentEditable?'Editable text':'') : el.innerText || el.getAttribute('title')) || 'Unnamed control'
   );
+  function describeDialogId(el){if(!ids.has(el))ids.set(el, `e${++count}`);return ids.get(el);}
   function describe(el) {
     if (!ids.has(el)) ids.set(el, `e${++count}`);
     const id = ids.get(el); elements.set(id, el);
     const rect = el.getBoundingClientRect();
     const meta=contentMeta.get(el);
     return {id, name: meta?.label || name(el), ...(meta?{kind:'content',contentFingerprint:clean(el.innerText,12000)}:{}), tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(),
-      type: el.getAttribute('type') || '', disabled: el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true',
-      textInput:el.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],input[type=number]'),
-      readOnly:!!el.readOnly,
+      dialogId:el.closest('[role=dialog],dialog[open]')?describeDialogId(el.closest('[role=dialog],dialog[open]')):null,
+      type: richInput(el)?'contenteditable':el.getAttribute('type') || '', disabled: el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true',
+      textInput:richInput(el) || el.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],input[type=number]'),
+      readOnly:!!el.readOnly || el.getAttribute('aria-readonly')==='true',
+      dropdown:el.matches('select:not([multiple])'),required:!!el.required,
+      ...(el.matches('select:not([multiple])')?{options:[...el.options].map((o,index)=>({index,label:clean(o.label,300),disabled:o.disabled || !!o.closest('optgroup')?.disabled})),selectedIndex:el.selectedIndex}:{}),
       placeholder:el.matches('input,textarea')?clean(el.getAttribute('placeholder'),500):'',
       checked: typeof el.checked === 'boolean' ? el.checked : el.getAttribute('aria-checked'),
       expanded: el.getAttribute('aria-expanded'), href: el.matches('a') ? el.href : null,
@@ -118,10 +124,19 @@
     contentMeta=new WeakMap();
     const regions=contentRegions();
     const results=searchResults(regions);
-    const all = [...new Set([...results.map(r=>r.node),...regions.map(r=>r.node),...regions.flatMap(r=>r.sourceNodes),...primaryRoot().querySelectorAll(selector),...document.querySelectorAll(selector)])].filter(visible);
+    const root=primaryRoot();
+    const dialogs=[...document.querySelectorAll('[role=dialog],dialog[open]')].filter(visible);
+    const dialog=dialogs.find(el=>el.contains(document.activeElement)) || dialogs.at(-1);
+    // A crowded main region (such as an inbox) must not displace its toolbar
+    // and navigation controls. Keep a bounded share for those surrounding controls
+    // while retaining search-result priority and room for main-page content.
+    const surrounding=[...document.querySelectorAll('[contenteditable],[role=textbox],a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab]')]
+      .filter(el=>!root.contains(el) && visible(el)).slice(0,60);
+    const all = [...new Set([...document.querySelectorAll('[role=listbox] [role=option]'),...results.map(r=>r.node),...regions.map(r=>r.node),...regions.flatMap(r=>r.sourceNodes),...(dialog?[...dialog.querySelectorAll(selector)]:[]),...surrounding,...root.querySelectorAll(selector),...document.querySelectorAll(selector)].filter(visible))];
     const items = all.slice(0, 250).map(describe);
     const focused = document.activeElement !== document.body ? document.activeElement : lastFocus;
     return {documentId, snapshotId, url: location.href, title: document.title,
+      controlScope:dialog?{id:describeDialogId(dialog),label:name(dialog)}:null,
       focus: focused && visible(focused) && focused !== document.body ? describe(focused) : null,
       elements: items, truncated: all.length > 250, pageContent:pageContent(), searchResults:results.map(r=>r.data), contentRegions:regions.map(r=>r.data), semanticContent: semanticContent(),
       // Never serialize input values. Visible page text can still contain private information.
@@ -163,20 +178,57 @@
     const el=validateTarget(request);
     if (describe(el).disabled) throw new Error('Target is disabled.');
     if(request.action==='fill'){
-      if(!describe(el).textInput || el.readOnly || el.type==='password')throw new Error('This field requires manual entry.');
+      const dropdown=el.matches('select:not([multiple])');
+      if((!describe(el).textInput && !dropdown) || describe(el).readOnly || el.type==='password')throw new Error('This field requires manual entry.');
+      if(dropdown && (JSON.stringify(describe(el).options)!==JSON.stringify(request.target.options) || el.selectedIndex!==request.target.selectedIndex))throw new Error('Dropdown choices changed. Find fields again before choosing.');
+      if(dropdown && (!Number.isInteger(request.optionIndex) || !el.options[request.optionIndex] || describe(el).options[request.optionIndex].disabled))throw new Error('Choose an enabled dropdown option.');
       if(typeof request.text!=='string' || request.text.length>10000)throw new Error('Text is too long. Use at most 10,000 characters.');
       if(el.maxLength>=0 && request.text.length>el.maxLength)throw new Error(`This field accepts at most ${el.maxLength} characters.`);
-      const setter=Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set;
+      const rich=richInput(el);
       snapshotId=null;
-      setter.call(el,request.text);
+      if(dropdown){Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'selectedIndex').set.call(el,request.optionIndex);}
+      else if(rich){
+        // Insert plain text only; never interpret user input as HTML or dispatch Enter.
+        const fragment=document.createDocumentFragment();
+        request.text.split('\n').forEach((line,i)=>{if(i)fragment.append(document.createElement('br'));fragment.append(document.createTextNode(line));});
+        el.replaceChildren(fragment);
+      }else{
+        const setter=Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set;
+        setter.call(el,request.text);
+      }
       el.dispatchEvent(new Event('input',{bubbles:true,composed:true}));
       el.dispatchEvent(new Event('change',{bubbles:true}));
       await new Promise(resolve=>setTimeout(resolve,150));
-      if(!el.isConnected || el.value!==request.text)throw new Error('The webpage changed or rejected the text. Refresh the field list and check the page, or use manual entry.');
-      return {message:`Text filled into ${name(el)}. No submit action was sent.`,filled:true};
+      if(!el.isConnected || (dropdown?el.selectedIndex!==request.optionIndex:(rich?el.innerText.replace(/\r\n/g,'\n'):el.value)!==request.text))throw new Error('The webpage changed or rejected the value. Refresh the field list and check the page, or use manual entry.');
+      const form=el.form;
+      let buttons=form?[...document.querySelectorAll('button,input')].filter(button=>button.form===form && ['submit','image'].includes(button.type) && visible(button) && !describe(button).disabled):[];
+      if(!form){
+        let parent=el.parentElement;
+        for(let depth=0;parent && parent!==document.body && depth<6;depth++,parent=parent.parentElement){
+          const candidates=[...parent.querySelectorAll('button,[role=button],input[type=submit]')].filter(b=>visible(b) && !describe(b).disabled && /^(search|find|find food|find restaurants)$/i.test(name(b)));
+          if(candidates.length){buttons=candidates;break;}
+        }
+      }
+      const lists=(el.getAttribute('aria-controls') || el.getAttribute('aria-owns') || '').split(/\s+/).map(id=>document.getElementById(id)).filter(Boolean);
+      const suggestions=lists.flatMap(list=>[...list.querySelectorAll('[role=option]')]).filter(o=>visible(o) && !describe(o).disabled);
+      const fresh=snapshot();
+      const field=describe(el);
+      if(!fresh.elements.some(e=>e.id===field.id))fresh.elements.push(field);
+      const formActions=buttons.map(button=>{
+        const target=describe(button);
+        if(!fresh.elements.some(e=>e.id===target.id))fresh.elements.push(target);
+        const label=name(button)==='Unnamed control'?(button.getAttribute('alt') || button.value || 'Submit form'):name(button);
+        return {targetId:target.id,label:clean(label),...(form?{formFieldId:field.id}:{local:true,nearby:true})};
+      });
+      const suggestionActions=suggestions.map(node=>{const target=describe(node);if(!fresh.elements.some(e=>e.id===target.id))fresh.elements.push(target);return {targetId:target.id,label:target.name,local:true,suggestion:true};});
+      const formFields=form?[...form.elements].filter(n=>visible(n) && !describe(n).disabled && !describe(n).readOnly && (describe(n).textInput || describe(n).dropdown) && n.type!=='password'):[];
+      const next=formFields[formFields.indexOf(el)+1];
+      const nextField=next && formFields.includes(el)?describe(next):null;
+      if(nextField && !fresh.elements.some(e=>e.id===nextField.id))fresh.elements.push(nextField);
+      return {message:`${dropdown?'Selection applied to':'Text filled into'} ${name(el)}. No submit action was sent.`,filled:true,snapshot:fresh,formActions:suggestionActions.length?suggestionActions:formActions,nextField:suggestionActions.length?null:nextField,validationMessage:el.validity && !el.validity.valid?el.validationMessage:''};
     }
     if (request.action === 'focus') {
-      if(describe(el).textInput && el.readOnly)throw new Error('This field is read-only. You cannot type into it.');
+      if(describe(el).textInput && describe(el).readOnly)throw new Error('This field is read-only. You cannot type into it.');
       el.scrollIntoView({block: 'center', behavior: 'instant'});
       if (el.tabIndex < 0 && !el.hasAttribute('tabindex')) {
         el.setAttribute('tabindex', '-1');
@@ -191,8 +243,12 @@
       return {message: `Keyboard focus moved to ${name(el)}.`};
     }
     if (request.action !== 'click') throw new Error('Unsupported action.');
+    if(request.formFieldId){
+      const field=elements.get(request.formFieldId);
+      if(!field || !visible(field) || !field.form || el.form!==field.form || !['submit','image'].includes(el.type))throw new Error('The form action changed. Find the field and fill it again.');
+    }
     if(contentMeta.has(el))throw new Error('This is readable content. Focus it instead of clicking the entire region.');
-    if (!el.matches('a[href],button,summary,input[type=button],input[type=submit],input[type=checkbox],input[type=radio],[role=button],[role=link]'))
+    if (!el.matches('a[href],button,summary,input[type=button],input[type=submit],input[type=image],input[type=checkbox],input[type=radio],[role=button],[role=link],[role=option]'))
       throw new Error('This control needs manual input. Focus it and use the original page.');
     if (el.matches('a') && !['http:', 'https:'].includes(new URL(el.href).protocol))
       throw new Error('Open this link type manually.');
@@ -207,6 +263,10 @@
     try {
       let result;
       if(request.kind==='snapshot')result=snapshot();
+      else if(request.kind==='read-text'){
+        const text=(document.body?.innerText || '').trim();
+        result={text:text.slice(0,200000),truncated:text.length>200000,title:document.title,url:location.href,documentId};
+      }
       else if(request.kind==='highlight')result=highlight(request);
       else if(request.kind==='clear-highlight')result=clearHighlight();
       else if(request.kind==='act')result=act(request);

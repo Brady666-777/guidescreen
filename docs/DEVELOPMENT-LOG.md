@@ -1,0 +1,195 @@
+# GuideScreen development log
+
+Updated: December 1, 2026 (America/Vancouver)
+
+This log summarizes the work recorded in the development conversation and repository. Earlier work is grouped by milestone because precise implementation dates were not recorded for every change. Implemented behavior, automated validation, and live walkthrough results are distinguished below.
+
+## December 1, 2026 — keyboard workflows and task-focused sidebar
+
+### Implemented
+
+- Added a Current task area for search, page reading, email, field entry, and page controls. Other tasks and help start collapsed; reading/stop controls and the shortcut menu remain accessible. Visual and keyboard order use the same DOM order.
+- Added a visible/spoken welcome describing the purpose and starting shortcuts. Automatic welcome respects reading preferences and combines with the Gmail arrival prompt.
+- Added spoken focus descriptions, including control type, state, shortcuts, and bounded text previews. Passwords and connection codes remain excluded. Rapid navigation replaces pending focus announcements.
+- Added local searchable shortcut help, a visible Help / Shortcuts button, spoken answers, and recognized voice help phrases. Help uses actual control metadata rather than model-generated shortcuts. Voice recognition may still require connectivity.
+- Alt+K toggles Help. Alt+E opens or pauses the email guide. Alt+A and Alt+C have Chrome-command routing to the visible sidebar in the same window. Physical shortcut conflicts remain possible.
+- Completed the local Gmail draft workflow: Compose, recipient, subject, body, edit, review, keep draft, and separate final send confirmation. Review and send is discoverable from the completed draft menu. Read entire email refreshes the draft and speaks recipients, subject, and full body without AI.
+- Removed the 60-second review countdown. Send still revalidates draft contents and unfinished recipients, requires a one-use confirmation, and blocks duplicate attempts. Pausing or closing the guide requires a new review.
+- Added native single-choice dropdowns and guided progression through supported fields in the same HTML form. Disabled/changed options are rejected. Native validation errors remain on the current field; submission is separate.
+- Added ARIA autocomplete options to extraction and local controls. Linked suggestions take priority after filling; nearby named Search/Find buttons can be offered for inputs outside a form.
+- Renamed Search the web to Search the internet.
+
+### Bugs diagnosed and fixed
+
+- Email operation speech could be interrupted by programmatic focus restoration. Instructions now play after focus restoration.
+- Email readback could use an outdated reviewed copy. It now refreshes the selected draft before speaking.
+- Alt+Escape was intercepted by email handling. It now reaches Return to webpage.
+- Task movement using the state-preserving DOM move API could leave the question form inaccessible after analysis. Ordinary DOM movement plus focus restoration passed the typed-goal/Alt+A regression.
+- Post-fill handling could move focus away from the pending next action back to Find fields. Pending actions now retain their focus.
+- Live read-only inspection confirmed that Uber Eats' address combobox and Search button sit outside an HTML form, explaining why form-only submit discovery missed Search. The address widget exposes an ARIA suggestion-list relationship. A local fixture verifies these structures without entering a real address or ordering food.
+
+### Validation and evidence limits
+
+Final pre-commit run: **31 unit tests and 18 Playwright browser tests passed (49 total)**. Tests cover typed-goal analysis, task layout, shortcut toggles, help without sending, focus speech, fresh draft reading, one-hour simulated review, changed/pending recipients, duplicate-send protection, dropdown validation, same-form progression, and outside-form address actions.
+
+The browser tests use local fixtures/mocked extension services. No real email or food order was sent in this validation. Live Gmail end-to-end sending and the completed Uber Eats address-search flow remain unverified. Earlier walkthrough failures below remain evidence of incomplete flows, not successful participant studies.
+
+The local backend was started and its demo endpoint returned HTTP 200. This does not establish continuous availability or a successful model response. Existing evaluation-document changes specify JAWS + Chrome as the current proposed baseline; historical NVDA discussion below is retained as development history. No participant evaluation has been completed.
+
+### Remaining work
+
+1. Reload the installed extension and refresh target pages; rerun Gmail and address search using GuideScreen only, stopping at the first failure.
+2. Verify physical shortcuts, actual spoken output, focus transitions, and JAWS compatibility on the study computer.
+3. Improve backend startup and recovery, and persistence of unapplied text across sidebar closure.
+4. Extend custom dropdowns, uploads/attachments, checkbox/radio form guidance, and delayed autocomplete handling. Native focus or trusted-event requirements may still block websites.
+5. Run the planned evaluation and prepare the final report/demo with clear distinctions between automated tests, simulated walkthroughs, and participant evidence.
+
+This update is prepared for the development commit requested on December 1. Local .env files, connection codes, browser authentication, generated reports, recordings, and test artifacts are excluded from version control.
+
+## Project objective
+
+Enable low-vision users to complete common web tasks without locating or operating a mouse pointer. Keyboard navigation, spoken feedback, page summaries, text entry, and explicit confirmations should form a predictable task loop.
+
+The initial scope shifted from uploading assignments toward common browsing tasks: searching, finding information, understanding pages, navigating links, entering text, and composing email. File pickers and advanced web applications remain additional work.
+
+## 1. Prototype architecture and AI integration
+
+- Built a Chrome extension with a sidebar, background worker, and webpage content reader.
+- Connected the extension to a local Node service, normally at `http://127.0.0.1:4317`.
+- Added Gemini integration and an OpenAI-compatible provider option; the project uses the user's Gemini configuration.
+- Combined extracted page text, semantic content, and detected controls for summaries and suggested actions. Optional screenshots supplement text when permission and model support are available.
+- Kept model credentials in the local server configuration rather than extension UI or source control.
+- Persisted the local connection code and extension pairing so routine restarts do not require manual re-entry.
+- Improved error messages for service availability, host permissions, stale page connections, and screenshot fallback.
+
+The local backend remains necessary for AI analysis. Local field/control discovery and the Gmail workflow do not require a model request. Automatic service startup and hosted deployment have not been completed. The service was most recently started on request and its demo endpoint returned HTTP 200; this is not a guarantee of continued uptime or model availability.
+
+## 2. Page understanding and actions
+
+- Added Google organic-result extraction, including actual titles, destinations, and snippets.
+- Added separate handling for Google AI Overview content and source links.
+- Added visual highlighting of actual webpage targets without activating them.
+- Bound actions to document identity, snapshot identity, URL, and target properties to reject stale selections.
+- Separated choosing an action from confirming it. A dispatched click is not reported as successful task completion without further evidence.
+- Added full extracted-page reading without AI summarization.
+
+The reader primarily handles the main document. Embedded frames, custom widgets, and content outside extraction limits can still be missed. Extracted text is not a complete accessibility-tree replacement.
+
+## 3. Keyboard and speech interaction
+
+- Added sidebar focus management, option shortcuts, contextual confirmation, and a searchable command menu.
+- Added shortcuts for analysis, web search, text-field discovery, local controls, reading, stopping, and starting the email guide.
+- Added speech output and microphone setup/recovery support.
+- Standardized the prototype interface and model-response expectations around English.
+- Added configurable character echo for GuideScreen text inputs, excluding passwords and connection codes.
+- Queued character speech to avoid cancelling earlier characters during fast typing.
+- Made tab-change cancellation silent and cancelled speech, microphone activity, and pending work when the sidebar is hidden or unloaded.
+
+The user reported Alt+C failing while the corresponding button worked. Alt+C was subsequently registered as a Chrome command routed to the visible sidebar in the originating window. Ctrl+Enter is also supported for email field application. Actual physical shortcut delivery, Chrome shortcut conflicts, and sidebar-close behavior still require live verification after reloading the extension.
+
+## 4. Local text entry and control discovery
+
+- Added a local text-field list and in-sidebar editor so users can enter text without repeatedly moving focus to the webpage.
+- Displayed webpage placeholder hints and separated filling from submitting.
+- Added explicit same-form submit suggestions after native input filling.
+- Added rich-text `contenteditable` discovery and plain multiline text filling for message bodies such as Gmail's editor.
+- Preserved literal text rather than interpreting HTML, respected read-only fields, and checked whether the webpage retained the text.
+- Added a local page-controls list beneath the search/question area.
+
+Two extraction/usability problems were investigated:
+
+1. **Compose missing from a crowded inbox:** a local reproduction showed that prioritizing 250 main-region targets could exclude surrounding Compose and Search controls. Extraction now reserves space for surrounding controls and prioritizes the selected visible dialog.
+2. **Too many controls:** the list now defaults to named, enabled buttons in the current dialog, shows eight items at a time, and provides separate button/link/all-control views. Name search can find controls outside the dialog.
+
+Empty field results now produce accurate feedback instead of announcing that fields are ready. Live compatibility remains separate from fixture-based extraction tests.
+
+## 5. Guided Gmail workflow
+
+Implemented a local task controller and Gmail adapter:
+
+`Open/select compose → Recipient → Subject → Message → Review → Edit / Keep draft / Send`
+
+- Recognizes compose windows and asks the user to select one when several are open.
+- Requires confirmation before opening Compose.
+- Verifies recipient tokens and retained subject/message text before progressing.
+- Shows existing subject/body text before replacement and retains unsubmitted sidebar edits after failures.
+- Rejects conflicting edits, stale documents, and missing draft windows.
+- Distinguishes same-document Gmail transitions from document replacement, addressing a live failure where opening Compose paused the guide.
+- Reads the current recipients, subject, and body during review.
+- Requires a separate final Send button or Alt+Shift+S. Alt+C and Ctrl+Enter do not send.
+- Uses a short-lived, one-use review authorization and rejects changed drafts before sending.
+- Prevents automatic send retries. Reports success only when the compose window disappears and a new Gmail Message sent notice is observed; uncertain outcomes require checking Sent.
+
+Adding attachments is not implemented. Existing attachments are not fully verified, and applying a body replaces formatting/signatures with plain text. Gmail's server-side draft saving and actual recipient delivery are not proven by page-value or send-notice checks.
+
+### Gmail arrival prompt
+
+When the sidebar is visible and Gmail is detected, GuideScreen offers:
+
+- **Alt+1 — Check email:** find the Inbox control locally.
+- **Alt+2 — Compose an email:** start the guided workflow.
+- **Alt+3 — Not now:** dismiss the offer.
+
+These choices are announced aloud and take precedence over old page options while the prompt is visible. Detection uses the tab URL, does not automatically read the inbox, does not steal focus, and is suppressed during an active email task. A setting disables the offer. “Check email” currently assists in locating Inbox; it is not a complete message-reading/replying workflow.
+
+## 6. Live walkthroughs and what they established
+
+| Walkthrough | Observed outcome | Interpretation |
+| --- | --- | --- |
+| Amazon hoodie | GuideScreen searched, filled the query, submitted it, and opened a product. Direct browser assistance selected a size and added one item. Checkout showed an unrelated multi-item cart, so the walkthrough stopped. | Assisted development walkthrough; no order placed. Not independent GuideScreen completion or a participant study. |
+| Initial Gmail email | Direct browser assistance and a Gmail connector were used after GuideScreen failed. The connector confirmed a real send before the user's stop message arrived. | Test-procedure failure. External sending must not be counted as GuideScreen success. |
+| Gmail setup retest | Only a blank browser tab was exposed; the sidebar was unavailable. | Setup blocker; no task execution. |
+| Gmail local controls | GuideScreen searched and opened Gmail, but field discovery was empty and no Compose action was available through the tested local path. | Stopped; prompted control-discovery and feedback work. |
+| Gmail result selection | Tab focused the result, but an initial Browser Use Enter sequence did not select it. A later run separated focus verification and used a complete Enter event successfully. | Driver semantics or timing implicated; not a confirmed product defect. |
+| Gmail Compose transition | GuideScreen opened Compose, but the email workflow disappeared before recipient entry. A read-only check confirmed one compose window. | Live task failure; navigation handling was subsequently revised and tested locally. |
+
+The requested hello-world message was addressed to the supplied test recipient with subject “testing subject run some test” and body “hello world.” The recorded latest live run stopped after opening Compose. It did not enter those fields or send the message. No successful live end-to-end GuideScreen email send has yet been established.
+
+Reusable scenario files preserve the Amazon baseline and Gmail failure evidence. They are test plans/reports, not cached successful task executions or substitutes for checking current page state.
+
+## 7. Testing policy and current validation
+
+The user established this live-test rule: perform task actions through GuideScreen, stop at the first failure, record expected versus actual behavior, and do not finish the task through direct website controls or a connector. Browser Use can drive sidebar keyboard input and collect diagnostic evidence. The user subsequently prohibited native Computer Use for these tests.
+
+Automated tests use local fixtures and mocked browser APIs; Gmail URLs in those tests are fulfilled locally. No real mailbox is used to test sending.
+
+- Most recent full-suite result: **31 unit tests + 15 browser tests passed (46 total)** before the latest prompt-shortcut change.
+- Latest focused result: **all 4 email browser tests passed** after adding Alt+1/2/3 prompt choices and checking the spoken shortcut announcement.
+- Test coverage includes stale targets, extraction limits, highlighting, field retention, form association, focus management, speech queues, hidden-sidebar silence, command routing, Gmail dialog handling, navigation transitions, explicit review/send, expired authorization, conflicting edits, and duplicate-send prevention.
+
+These results validate the tested implementations and fixtures. They do not establish physical shortcut reliability, live Gmail compatibility, audible speech quality, or usability for people with low vision.
+
+## 8. Evaluation and repository status
+
+- NVDA was selected as the more relevant comparison baseline.
+- Proposed comparison: NVDA plus Chrome versus the same setup plus GuideScreen, with equivalent task goals, practice, shortcuts, and normal assistive aids.
+- Primary outcome: independent completion without mouse use. Additional measures: errors, focus loss, assistance, time, and perceived effort.
+- No low-vision participant study has been conducted in this development record. Simulated walkthroughs must not be presented as participant evidence.
+- Documentation was moved to English, and the project was initialized and pushed to GitHub earlier in development.
+- Latest observed commit: `6fb4a88` — Add sidebar field editing and keyboard navigation with English documentation.
+- Subsequent features and fixes described here are present in the working tree and have not been committed or pushed by this logging task. Existing unrelated working-tree changes were preserved.
+
+## 9. Next work
+
+1. Reload the extension and refresh Gmail so current scripts are installed.
+2. Rerun the Google-search-to-email flow using only GuideScreen, stopping at the first failure.
+3. Verify physical Alt+C delivery, prompt shortcuts, navigation continuity, recipient entry, review, and explicit sending with a clearly authorized test message.
+4. Check speech silence after actual sidebar closure and ensure only the intended visible window speaks.
+5. Develop attachment selection/upload verification and richer inbox-reading support.
+6. Improve startup/service availability and decide whether to host the backend.
+7. Run the planned accessibility evaluation before drawing user-benefit conclusions.
+
+## Related records
+
+### Sidebar focus announcements — November 30, 2026
+
+Added a saved **Read focused controls aloud** preference alongside existing Tab navigation and direct shortcuts. Focus announcements describe the control name, type, state and available shortcut. Text fields provide a bounded preview, while passwords and connection codes remain private. Rapid focus changes replace pending announcements; hidden or suspended sidebars do not start focus speech. Users running NVDA can disable GuideScreen focus speech independently of summary reading.
+
+Validation: `npm test` completed successfully, including all 16 Playwright browser tests. The new browser test checks keyboard focus, checkbox and list changes, private-field exclusion, bounded previews, rapid navigation and disabling/cancelling speech. Physical audio and installed-extension behavior still require live verification.
+
+- [Email guide implementation and usage](EMAIL-DRAFT-GUIDE.md)
+- [Hello-world Gmail test runs](scenarios/GMAIL-HELLO-WORLD-TEST.md)
+- [Initial Gmail test failure](scenarios/GMAIL-COMPOSE-FAILURE-2026-11-29.md)
+- [Draft-only Gmail retest](scenarios/GMAIL-DRAFT-RETEST-2026-11-29.md)
+- [Reusable Amazon scenario](scenarios/AMAZON-HOODIE.md)
+- [Baseline evaluation plan](BASELINE-EVALUATION.md)

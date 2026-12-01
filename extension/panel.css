@@ -2,3 +2,7 @@
 
 :root{font-size:18px;line-height:1.65}button{min-height:48px}h2{font-size:21px}.speech-controls{position:sticky;top:0;z-index:2;border:2px solid #24583f;padding:12px;background:#fff}.speech-controls .row{margin-top:6px}.speech-controls label{margin:0}.speech-controls p{margin:4px 0}.choices button strong{font-size:19px}.choices button span{font-weight:400}.check{font-size:16px}input[type=checkbox]{min-width:22px;min-height:22px}
 .speech-controls{position:static}
+
+#current-task{border:2px solid #24583f;margin-top:0}#current-task>section{padding:12px;margin:12px 0}#current-task-title{font-size:24px}#quick-controls{margin:12px 0 18px}#other-tools>summary,#help>summary{min-height:48px;padding:8px 0}#current-task form{margin:0}
+
+dialog{max-width:min(600px,95vw);max-height:90vh;overflow:auto;border:2px solid #24583f;border-radius:12px;padding:20px;color:#172c2b;background:white}dialog::backdrop{background:rgba(0,0,0,.35)}#command-list{min-height:220px}#command-menu button{margin-top:12px}

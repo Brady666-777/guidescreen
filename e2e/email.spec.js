@@ -1,0 +1,274 @@
+import {test,expect} from '@playwright/test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+
+async function gmailFixture(page){
+  // All Gmail requests are fulfilled locally. No real account is accessed.
+  await page.route('https://mail.google.com/**',r=>r.fulfill({body:'<button gh="cm">Compose</button><main>Unrelated inbox secret</main>',contentType:'text/html'}));
+  await page.goto('https://mail.google.com/mail/u/0/');
+  await page.evaluate(()=>{
+    globalThis.sent=0;globalThis.sendMode='confirmed';globalThis.opened=0;globalThis.commitRecipient=true;
+    globalThis.chrome={runtime:{id:'fixture',onMessage:{addListener:fn=>globalThis.draftListener=fn}}};
+    globalThis.newDraft=()=>{
+      opened++;
+      const dialog=document.createElement('div');dialog.setAttribute('role','dialog');
+      dialog.innerHTML='<label>To<input name="to" role="combobox" aria-label="To recipients"></label><div class="recipients"></div><input name="subjectbox" aria-label="Subject"><div role="textbox" contenteditable="true" aria-label="Message Body"></div><button class="send">Send</button>';
+      dialog.querySelector('.send').onclick=()=>{sent++;if(sendMode==='confirmed'){dialog.remove();const toast=document.createElement('div');toast.setAttribute('role','alert');toast.textContent='Message sent';document.body.append(toast);}};
+      const input=dialog.querySelector('input[name=to]');
+      input.onkeydown=e=>{if(e.key==='Enter' && commitRecipient){const chip=document.createElement('span');chip.setAttribute('email',input.value);chip.textContent=input.value;dialog.querySelector('.recipients').append(chip);input.value='';}};
+      document.body.append(dialog);return dialog;
+    };
+    document.querySelector('[gh=cm]').onclick=newDraft;
+  });
+  await page.addScriptTag({path:fileURLToPath(new URL('../extension/gmail-draft.js',import.meta.url))});
+  return request=>page.evaluate(request=>new Promise(resolve=>draftListener({scope:'guidescreen-draft',...request},{id:'fixture'},resolve)),request);
+}
+
+test('email adapter verifies fields, rejects unreviewed sending and stale edits, and reads compose only',async({page})=>{
+  const send=await gmailFixture(page);
+  const inspected=(await send({action:'inspect'})).result;
+  assert.equal(inspected.drafts.length,0);
+  assert.ok(!JSON.stringify(inspected).includes('inbox secret'));
+  let state=(await send({action:'open',documentId:inspected.documentId})).result;
+  assert.equal(await page.evaluate(()=>opened),1);
+  const command=()=>({documentId:state.documentId,draftId:state.draftId});
+  assert.equal((await send({...command(),action:'send'})).ok,false);
+  assert.equal((await send({...command(),action:'open'})).ok,false);
+  state=(await send({...command(),action:'fill',field:'recipient',expected:[],text:'student@example.org'})).result;
+  assert.deepEqual(state.recipients,['student@example.org']);
+  const subject=await send({...command(),action:'fill',field:'subject',expected:'',text:'Draft-only test'});
+  assert.equal(subject.ok,true);state=subject.result;
+  const body=await send({...command(),action:'fill',field:'body',expected:'',text:'Hello,\n\n<script>Literal text</script>\n'});
+  assert.equal(body.ok,true);state=body.result;
+  assert.equal(await page.locator('[contenteditable] script').count(),0);
+  await page.locator('input[name=subjectbox]').fill('External edit');
+  assert.equal((await send({...command(),action:'fill',field:'subject',expected:state.subject,text:'Overwrite'})).ok,false);
+  assert.equal(await page.locator('input[name=subjectbox]').inputValue(),'External edit');
+  const reviewed=(await send({...command(),action:'review'})).result;
+  assert.equal(reviewed.subject,'External edit');
+  assert.equal(reviewed.body,'Hello,\n\n<script>Literal text</script>\n');
+  await page.evaluate(()=>newDraft());
+  assert.equal((await send({action:'inspect'})).result.drafts.length,2);
+  assert.equal((await send({...command(),draftId:'missing',action:'review'})).ok,false);
+  assert.equal((await send({...command(),documentId:'stale',action:'review'})).ok,false);
+  assert.equal(await page.evaluate(()=>sent),0);
+});
+
+test('unconfirmed recipient is an error, not success or an automatic retry',async({page})=>{
+  const send=await gmailFixture(page);
+  const inspected=(await send({action:'inspect'})).result;
+  const state=(await send({action:'open',documentId:inspected.documentId})).result;
+  await page.evaluate(()=>commitRecipient=false);
+  const command={action:'fill',documentId:state.documentId,draftId:state.draftId,field:'recipient',expected:[],text:'student@example.org'};
+  const response=await send(command);
+  assert.equal(response.ok,false);assert.match(response.error,/not confirmed/);
+  assert.equal(await page.locator('input[name=to]').inputValue(),'student@example.org');
+  assert.match((await send(command)).error,/unfinished recipient/);
+  assert.equal(await page.evaluate(()=>sent),0);
+});
+
+test('keyboard-only email loop survives Compose navigation and requires explicit sending',async({page,context})=>{
+  const gmail=await context.newPage(),send=await gmailFixture(gmail);
+  await page.exposeFunction('draftBridge',send);
+  await page.route('https://draft-panel.test/**',async route=>{
+    const name=new URL(route.request().url()).pathname.slice(1)||'panel.html';
+    const allowed=['panel.html','panel.css','panel.js','core.js','page-access.js','search.js','speech.js','capture.js','focus.js','focus-speech.js','task-layout.js','shortcuts.js','email-task.js'];
+    if(!allowed.includes(name))return route.fulfill({status:404,body:''});
+    await route.fulfill({body:await readFile(new URL(`../extension/${name}`,import.meta.url)),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html'});
+  });
+  await page.addInitScript(()=>{
+    globalThis.modelCalls=0;globalThis.spoken=[];globalThis.updateListeners=[];globalThis.identityOverride=false;
+    globalThis.fetch=()=>{modelCalls++;throw Error('No model calls in draft workflow');};
+    Object.defineProperty(window,'speechSynthesis',{value:{cancel(){},pause(){},resume(){},speak:u=>{spoken.push(u.text);queueMicrotask(()=>u.onend?.());}}});
+    globalThis.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+    globalThis.chrome={runtime:{id:'fixture',onMessage:{addListener:fn=>globalThis.commandListener=fn}},windows:{getCurrent:async()=>({id:22})},storage:{local:{get:async()=>({mode:'api',autoRead:true,speakFocus:false}),set:async()=>{}},session:{get:async()=>({})}},permissions:{contains:async()=>true},scripting:{executeScript:async()=>{}},tabs:{query:async()=>[{id:7,url:'https://mail.google.com/mail/u/0/'}],onActivated:{addListener(){}},onUpdated:{addListener:fn=>updateListeners.push(fn)},sendMessage:async(id,req)=>{if(req.action==='open')queueMicrotask(()=>updateListeners.forEach(fn=>fn(7,{status:'loading',url:'https://mail.google.com/mail/u/0/#inbox?compose=new'})));if(req.action==='identity' && identityOverride)return {ok:true,result:{documentId:'new-document'}};return req.scope==='guidescreen-draft'?draftBridge(req):({ok:true,result:req.kind==='snapshot'?{documentId:'page',snapshotId:'snap',url:'https://mail.google.com/mail/u/0/',elements:[{id:'inbox',tag:'a',role:'link',name:'Inbox',href:'https://mail.google.com/mail/u/0/#inbox'}]}:{}});}}};
+  });
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('https://draft-panel.test/');
+  await expect(page.locator('#email-welcome')).toBeVisible();
+  await expect(page.locator('#current-task')).toHaveAttribute('data-task','email');
+  await expect(page.locator('#current-task #email-welcome')).toBeVisible();
+  await expect(page.locator('#welcome-message')).toContainText('Welcome to GuideScreen.');
+  await expect.poll(()=>page.evaluate(()=>spoken.join(''))).toContain('Welcome to GuideScreen.');
+  assert.ok((await page.evaluate(()=>spoken.join(''))).includes('without a mouse.'));
+  assert.equal(await gmail.evaluate(()=>opened),0);
+  assert.equal(await page.evaluate(()=>modelCalls),0);
+  assert.ok((await page.evaluate(()=>spoken.join(' ').replace(/\s+/g,' '))).includes('Alt+1: check email. Alt+2: compose'));
+  await page.keyboard.press('Alt+KeyK');
+  await expect(page.locator('#command-menu')).toBeVisible();
+  await page.keyboard.press('Alt+KeyK');
+  await expect(page.locator('#command-menu')).not.toBeVisible();
+  await page.keyboard.press('Alt+KeyK');
+  await expect(page.locator('#command-menu')).toBeVisible();
+  await page.locator('#command-filter').fill('How do I send this email?');
+  await expect(page.locator('#command-help')).toContainText('complete the draft and choose Review and send');
+  await page.locator('#read-command-help').click();
+  await expect.poll(()=>page.evaluate(()=>spoken.join(''))).toContain('Asking for help never sends.');
+  assert.equal(await gmail.evaluate(()=>sent),0);
+  assert.equal(await page.evaluate(()=>modelCalls),0);
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'2',code:'Digit2',altKey:true,repeat:true,bubbles:true})));
+  await expect(page.locator('#email-welcome')).toBeVisible();
+  await page.keyboard.press('Alt+Digit3');
+  await page.evaluate(()=>updateListeners.forEach(fn=>fn(7,{status:'complete'})));
+  await expect(page.locator('#email-welcome')).toBeHidden();
+  await page.locator('#setup').evaluate(el=>el.open=true);
+  await page.locator('#email-auto-offer').uncheck();
+  await page.evaluate(()=>updateListeners.forEach(fn=>fn(7,{status:'complete'})));
+  await expect(page.locator('#email-welcome')).toBeHidden();
+  await page.locator('#email-auto-offer').check();
+  await expect(page.locator('#email-welcome')).toBeVisible();
+  await page.keyboard.press('Alt+Digit1');
+  await expect(page.locator('#controls-filter')).toHaveValue('Inbox');
+  await expect(page.locator('#page-controls')).toContainText('Inbox');
+  assert.equal(await gmail.evaluate(()=>opened),0);
+  assert.equal(await page.evaluate(()=>modelCalls),0);
+  await page.locator('#email-auto-offer').uncheck();await page.locator('#email-auto-offer').check();
+  await expect(page.locator('#email-welcome')).toBeVisible();
+  // Some input tools deliver key without a physical code.
+  await page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'2',altKey:true,bubbles:true})));
+  await expect(page.locator('#email-status')).toContainText('No compose window found');
+  await page.keyboard.press('Alt+KeyE');
+  await expect(page.locator('#email-work')).toBeHidden();
+  await page.keyboard.press('Alt+KeyE');
+  await expect(page.locator('#email-status')).toContainText('No compose window found');
+  await expect(page.locator('#email-options button').first()).toHaveAttribute('aria-keyshortcuts','Alt+1');
+  await page.keyboard.press('Alt+Digit1');
+  assert.equal(await gmail.evaluate(()=>opened),0);
+  await page.keyboard.press('Alt+KeyC');
+  await expect(page.locator('#email-status')).toContainText('Next: enter recipient');
+  await page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'1',code:'Numpad1',altKey:true,bubbles:true})));
+  await page.keyboard.insertText('student@example.org');
+  // A browser command is accepted only from this extension and this panel's window.
+  await page.evaluate(()=>commandListener({kind:'confirm-guide-step',windowId:99},{id:'fixture'}));
+  await page.waitForTimeout(30);
+  assert.equal(await gmail.locator('.recipients').innerText(),'');
+  await page.evaluate(()=>commandListener({kind:'confirm-guide-step',windowId:22},{id:'foreign'}));
+  await page.waitForTimeout(30);
+  assert.equal(await gmail.locator('.recipients').innerText(),'');
+  await page.evaluate(()=>commandListener({kind:'confirm-guide-step',windowId:22},{id:'fixture'}));
+  await expect(page.locator('#email-status')).toContainText('Next: enter subject');
+  // Repeated confirm cannot advance into a different field.
+  await page.keyboard.press('Alt+KeyC');
+  assert.equal(await gmail.locator('[name=subjectbox]').inputValue(),'');
+  await page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'1',altKey:true,bubbles:true})));
+  await page.keyboard.insertText('Keyboard draft test');
+  await page.keyboard.press('Alt+KeyC');
+  await expect(page.locator('#email-status')).toContainText('Next: enter message');
+  await page.keyboard.press('Alt+Digit1');
+  await page.keyboard.insertText('Hello team,\n\nThis is a test draft.');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('#email-status')).toContainText('Message fields are present');
+  assert.equal(await gmail.locator('[contenteditable]').innerText(),'Hello team,\n\nThis is a test draft.');
+  assert.equal(await gmail.evaluate(()=>sent),0);
+  await expect(page.locator('#email-status')).toContainText('Message fields are present');
+  await expect(page.locator('#email-options')).toContainText('Review and send (Alt+4)');
+  await page.keyboard.press('Alt+Digit4');
+  await expect(page.locator('#email-send-confirm')).toBeVisible();
+  await expect(page.locator('#email-review')).toContainText('Keyboard draft test');
+  assert.equal(await gmail.evaluate(()=>sent),0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#email-send-confirm')).toBeHidden();
+  // Return to the completed draft menu after cancelling final send.
+  await page.locator('#email-check').click();
+  await expect(page.locator('#email-status')).toContainText('Message fields are present');
+  await page.keyboard.press('Alt+Digit1');
+  await expect(page.locator('#email-review')).toContainText('Keyboard draft test');
+  await expect(page.getByRole('button',{name:'4. Read entire email (Alt+4)',exact:true})).toBeVisible();
+  await page.locator('#speak-focus').check();
+  await page.keyboard.press('Alt+Escape');
+  await expect(page.locator('#email-work')).toBeVisible();
+  await gmail.locator('[contenteditable]').fill('Updated message on Gmail. Read this entire message.');
+  // Explicit reading works even with automatic summaries disabled.
+  await page.locator('#auto-read').uncheck();
+  await page.evaluate(()=>{spoken.length=0;});
+  await page.keyboard.press('Alt+Digit4');
+  await expect.poll(()=>page.evaluate(()=>spoken.join(' ').replace(/\s+/g,' '))).toContain('End of email.');
+  const readback=await page.evaluate(()=>spoken.join('').replace(/\s+/g,' '));
+  assert.ok(readback.includes('Recipients: student@example.org.'));
+  assert.ok(readback.includes('Subject: Keyboard draft test.'));
+  assert.ok(readback.includes('Message: Updated message on Gmail. Read this entire message.'));
+  await expect(page.locator('#email-review')).toContainText('Updated message on Gmail.');
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(()=>spoken.at(-1)),'End of email.');
+  assert.equal(await gmail.evaluate(()=>sent),0);
+  await expect(page.locator('#email-send-confirm')).toBeHidden();
+  await page.locator('#auto-read').check();
+  await page.keyboard.press('Alt+Digit2');
+  await expect(page.locator('#email-status')).toContainText('Draft text verified on Gmail');
+  await expect(page.locator('#email-options')).toContainText('Review and send (Alt+3)');
+  await page.keyboard.press('Alt+Digit3');
+  await expect(page.locator('#email-send-confirm')).toBeVisible();
+  assert.equal(await gmail.evaluate(()=>sent),0);
+  await page.keyboard.press('Escape');
+  assert.equal(await gmail.evaluate(()=>sent),0);
+  assert.equal(await page.evaluate(()=>modelCalls),0);
+  // Edit existing subject, simulate an external change, and preserve the user's draft.
+  await page.keyboard.press('Alt+Digit1');
+  await page.keyboard.press('Alt+Digit2');
+  await expect(page.locator('#email-text')).toHaveValue('Keyboard draft test');
+  await page.keyboard.press('Control+A');await page.keyboard.insertText('Retain my edit');
+  await gmail.locator('[name=subjectbox]').fill('Changed elsewhere');
+  await page.keyboard.press('Alt+KeyC');
+  await expect(page.locator('#email-status')).toContainText('changed on Gmail');
+  await expect(page.locator('#email-text')).toHaveValue('Retain my edit');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Alt+KeyE');
+  await expect(page.locator('#email-status')).toContainText('Message fields are present');
+  await page.keyboard.press('Alt+Digit2');await page.keyboard.press('Alt+Digit2');
+  await expect(page.locator('#email-text')).toHaveValue('Retain my edit');
+  assert.equal(await gmail.evaluate(()=>sent),0);
+  // Confirmed send is separate from ordinary field confirmation.
+  await page.keyboard.press('Alt+KeyC');
+  await expect(page.locator('#email-status')).toContainText('Message fields are present');
+  await page.keyboard.press('Alt+Digit1');
+  await expect(page.locator('#email-review')).toContainText('Retain my edit');
+  await page.keyboard.press('Alt+Digit3');
+  await expect(page.locator('#email-send-confirm')).toBeVisible();
+  await page.keyboard.press('Alt+KeyC');await page.keyboard.press('Control+Enter');
+  await page.evaluate(()=>commandListener({kind:'confirm-guide-step',windowId:22},{id:'fixture'}));
+  await page.waitForTimeout(30);
+  assert.equal(await gmail.evaluate(()=>sent),0);
+  await page.keyboard.press('Alt+Shift+KeyS');
+  await expect(page.locator('#email-status')).toContainText('Gmail reported Message sent');
+  await page.keyboard.press('Alt+Shift+KeyS');
+  assert.equal(await gmail.evaluate(()=>sent),1);
+  assert.equal(await page.evaluate(()=>modelCalls),0);
+  // A real document replacement must still stop the task.
+  await page.evaluate(()=>{identityOverride=true;updateListeners.forEach(fn=>fn(7,{status:'complete'}));});
+  await expect(page.locator('#email-work')).toBeHidden();
+  await expect(page.locator('#email-status')).toContainText('Gmail reloaded');
+  assert.deepEqual(errors,[]);
+});
+
+test('review has no time limit but rejects changed drafts and pending recipients; an uncertain send cannot retry',async({page})=>{
+  const send=await gmailFixture(page);
+  const inspected=(await send({action:'inspect'})).result;
+  let state=(await send({action:'open',documentId:inspected.documentId})).result;
+  const command=()=>({documentId:state.documentId,draftId:state.draftId});
+  state=(await send({...command(),action:'fill',field:'recipient',expected:[],text:'test@example.org'})).result;
+  state=(await send({...command(),action:'fill',field:'subject',expected:'',text:'Test subject'})).result;
+  state=(await send({...command(),action:'fill',field:'body',expected:'',text:'Hello'})).result;
+  let reviewed=(await send({...command(),action:'prepare-send'})).result;
+  await page.locator('[name=subjectbox]').fill('Changed since review');
+  assert.equal((await send({...command(),action:'send',sendToken:reviewed.sendToken})).ok,false);
+  assert.equal(await page.evaluate(()=>sent),0);
+  reviewed=(await send({...command(),action:'prepare-send'})).result;
+  await page.locator('input[name=to]').fill('unfinished@example.org');
+  assert.equal((await send({...command(),action:'send',sendToken:reviewed.sendToken})).ok,false);
+  assert.equal(await page.evaluate(()=>sent),0);
+  await page.locator('input[name=to]').fill('');
+  reviewed=(await send({...command(),action:'prepare-send'})).result;
+  // Listening or pausing for an hour must not invalidate an unchanged review.
+  await page.evaluate(()=>{globalThis.originalNow=Date.now;Date.now=()=>originalNow()+3600000;});
+  // An old success notice must not be mistaken for this send's result.
+  await page.evaluate(()=>{sendMode='unconfirmed';const toast=document.createElement('div');toast.setAttribute('role','alert');toast.textContent='Message sent';document.body.append(toast);});
+  const result=await send({...command(),action:'send',sendToken:reviewed.sendToken});
+  assert.equal(result.ok,true);assert.equal(result.result.sendAttempted,true);assert.equal(result.result.sent,false);
+  assert.match(result.result.message,/not verified/);
+  assert.equal(await page.evaluate(()=>sent),1);
+  assert.equal((await send({...command(),action:'send',sendToken:reviewed.sendToken})).ok,false);
+  assert.equal((await send({...command(),action:'prepare-send'})).ok,false);
+  assert.equal(await page.evaluate(()=>sent),1);
+});

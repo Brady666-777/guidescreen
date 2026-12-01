@@ -17,3 +17,15 @@ test('field handoff validates before closing and refocuses after closing the sid
   assert.equal((await send()).ok,false);
   assert.deepEqual(calls,[['focus']]);
 });
+
+test('browser confirm command routes to its window without executing webpage actions',async()=>{
+  const calls=[];let command;
+  const chrome={runtime:{onMessage:{addListener(){}},sendMessage:async message=>calls.push(JSON.parse(JSON.stringify(message)))},
+    sidePanel:{setPanelBehavior:async()=>{}},commands:{onCommand:{addListener:fn=>command=fn}},windows:{getLastFocused:async()=>({id:9})}};
+  vm.runInNewContext(await readFile(new URL('../extension/background.js',import.meta.url),'utf8'),{chrome,console});
+  await command('confirm-guide-step',{windowId:4});
+  await command('confirm-guide-step');
+  await command('other-command',{windowId:5});
+  await command('analyze-page',{windowId:4});
+  assert.deepEqual(calls,[{kind:'confirm-guide-step',windowId:4},{kind:'confirm-guide-step',windowId:9},{kind:'analyze-page',windowId:4}]);
+});

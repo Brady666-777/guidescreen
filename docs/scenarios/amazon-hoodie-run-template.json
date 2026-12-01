@@ -1,0 +1,17 @@
+{
+  "scenarioId": "GS-AMAZON-01",
+  "runId": null,
+  "startedAt": null,
+  "finishedAt": null,
+  "commit": null,
+  "workingTreeModified": null,
+  "testType": "agent-assisted development walkthrough",
+  "steps": [],
+  "product": {"name": null, "sizingCategory": null, "size": null, "colour": null, "displayedPriceCAD": null},
+  "metrics": {"elapsedSeconds": null, "keyboardActions": null, "pointerClicks": null, "directAssistanceActions": null, "aiRequests": null},
+  "outcome": null,
+  "blockers": [],
+  "cartEffect": null,
+  "orderPlaced": false,
+  "notes": []
+}

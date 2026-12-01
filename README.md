@@ -71,6 +71,28 @@ If microphone access is denied, choose **Enable microphone**, allow access in th
 
 **Keep keyboard focus in GuideScreen** is enabled by default and can be disabled. Tab wraps across visible, enabled sidebar controls, not only suggestions. Removed or hidden focused controls trigger focus recovery while the sidebar is active. Alt+number selects but does not execute. Passive hover cannot replace a selected target's highlight.
 
+The sidebar opens with **Search or ask a question** in the **Current task** area. Starting email, page analysis, field entry, or control exploration brings that task to the top. Pending search and page-action confirmations appear before their source lists. Other tasks and welcome/keyboard help are collapsed initially; preferences remain under Setup. Stop, pause reading, stop reading, return to the webpage, and the Alt+K control menu remain outside these collapsed sections. Keyboard shortcuts still reveal their target controls, and Tab order follows the visible document order.
+
+### Shortcut help
+
+Open **Help / Shortcuts (Alt+K)** to search the local control list. Current-task controls appear first. Each result includes its assigned shortcut or explains that it can be reached through the menu; unavailable controls are marked. Use Down Arrow to browse, Enter to activate or focus a control, and Escape to close help. **Read shortcut help aloud** repeats the selected explanation even when automatic summary reading is off.
+
+**Alt+K toggles Help open/closed. Alt+E toggles the email guide open/paused.** Pausing retains unapplied email text while the sidebar remains open, cancels final send confirmation, and cannot undo an action already dispatched. Reopening checks the Gmail draft again. Alt+A is also registered as a Chrome command for the visible sidebar in the same window, allowing analysis while focus is on the webpage; Chrome shortcut conflicts can require reassignment in extension shortcut settings.
+
+After starting speech input, supported help phrases include **Help**, **What are the shortcuts?**, **How do I send this email?**, and **How do I read my email?** These requests open help without executing the requested action or calling the AI backend. Voice recognition itself may require an internet connection. This is a limited local phrase matcher, not an unrestricted conversational assistant; type a function name in the help menu if a phrase is not recognized.
+
+### Dropdowns and guided forms
+
+Address autocomplete: visible ARIA listbox options are included in page controls. After filling a field, suggestions linked by `aria-controls` or `aria-owns` take priority over submit actions. For fields outside an HTML form, GuideScreen can offer an enabled nearby button named Search, Find, Find food, or Find restaurants. These are explicitly confirmed local actions; filling never automatically clicks them. Suggestions loaded later can be refreshed with **Alt+L**. Sites that require native focus, custom unlabelled lists, or trusted input events may still require additional support. Uber Eats' outside-form structure was inspected, but the completed live address-search flow has not been verified.
+
+Use **Alt+F** to find supported text fields and native single-choice dropdowns. Select a dropdown, use its arrow keys to choose a value, then **Alt+C** to apply. Disabled options cannot be applied, and changed option lists require a fresh field scan. Required fields are labeled.
+
+**Guide me through the remaining fields in this form** is enabled initially. After a verified fill or selection, the sidebar opens the next supported editable field in the same HTML form. Native validation errors keep the current field open for correction. Turn the checkbox off to edit fields individually. Submission remains a separate confirmed action; websites may still react automatically to input/change events.
+
+This initial guide follows form order from the selected field, not a complete form-completion checklist. It skips password fields and unsupported controls; it does not verify earlier fields, custom validation, uploads, checkboxes/radio groups, custom ARIA dropdowns, multi-selects, or embedded frames. Review the website's requirements before confirming submission. No live website compatibility claim is established by the local fixture tests.
+
+**Read focused controls aloud** announces each sidebar control as you Tab or Shift+Tab through it, including its name, type, state and available shortcut. Text fields include a short preview; passwords and connection codes are never read. Rapid navigation replaces pending announcements with the latest focus. This setting is saved separately from automatic summary reading; turn it off when using NVDA's focus announcements. Existing direct shortcuts remain available.
+
 Most shortcuts work only while focus is inside the sidebar. Windows may intercept Alt+Escape; NVDA may handle arrow keys through its browse cursor. Configurable shortcut bindings are planned, not implemented.
 
 ## Updates and troubleshooting
@@ -127,3 +149,31 @@ The primary proposed comparison is NVDA + Chrome versus NVDA + Chrome + GuideScr
 The project was informed by the original annotated proposal and revised literature review in the parent course directories. These documents are not bundled in this repository.
 
 Implementation references: [Chrome activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab), [scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting), [sidePanel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel), [screenshot capture](https://developer.chrome.com/docs/extensions/reference/api/tabs#method-captureVisibleTab), [Gemini generateContent](https://ai.google.dev/api/generate-content), [Gemini API keys](https://ai.google.dev/gemini-api/docs/api-key), [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), and [Playwright](https://playwright.dev/docs/intro).
+
+## Direct action shortcuts and command menu
+
+Within the sidebar, Alt+A analyzes the page, Alt+Q focuses the question/search box, Alt+F finds text fields, Alt+T focuses the selected field's editor, Alt+W prepares a web search, Alt+V starts speech input, Alt+R repeats the summary, Alt+X stops pending tasks, and Alt+P returns to the webpage.
+
+Alt+C confirms the current pending search, fills the selected field, or confirms the selected next step, in that priority order. It does nothing when the relevant control is hidden or disabled. Filling remains separate from submitting a form. Ctrl+Enter still prepares or confirms a web search.
+
+Alt+K opens a searchable menu covering every current sidebar button, input, select and expandable section, including settings and research controls. Type a control name, press Down Arrow to browse, then Enter to activate a button or focus an input. Escape closes the menu without cancelling the underlying task. Controls that are unavailable in the current step are marked and cannot run. This provides keyboard access to less-used functions without assigning every control a separate shortcut. Bindings are fixed; customization is not implemented. Actual Windows/Chrome/NVDA shortcut conflicts still require manual testing.
+
+## Confirm a form action after filling
+
+After a successful fill, GuideScreen checks for visible, enabled native submit buttons owned by that field's HTML form, including externally associated buttons. With one match, it presents that button as a separate confirmation: Alt+C fills first; a second deliberate Alt+C activates the displayed form action. With multiple matches, choose the intended button and then confirm. Unrelated forms, ordinary non-submit buttons and disabled buttons are excluded. If no submit button is found, the interface says so instead of guessing. Custom widgets and live search may need manual navigation. Form ownership and target validity are checked again before the click. This detection uses the DOM, not AI, and does not itself submit anything.
+
+## Saved regression walkthroughs
+
+[GS-AMAZON-01: Amazon hoodie shopping](docs/scenarios/AMAZON-HOODIE.md) contains a reusable task, stopping rules, the original redacted baseline, and a result template. Ask to run the saved Amazon hoodie test to reuse this plan. It is a development walkthrough, not participant-study evidence or a stored live-page replay.
+
+### Local page controls
+
+Below the search/question form, press **Alt+L** to list detected page buttons and links without AI. Type a name such as Compose in the filter, Tab to a matching control, and press Enter to select it. **Alt+C** confirms the action. Selection alone does not click. Actions from this list do not trigger automatic AI follow-up. Disabled controls remain unavailable; embedded frames and controls outside the snapshot limit may be missing.
+
+The automated panel test covers filtering, disabled controls, explicit confirmation, empty-field feedback, and absence of model requests after local actions. Live Gmail support still needs a GuideScreen-only retest after reloading the extension.
+
+Local control discovery defaults to named, enabled buttons in the selected visible dialog, or page buttons when no dialog is open. When multiple dialogs exist, the focused dialog is preferred; otherwise the last visible dialog is used and its label is shown. The Show selector provides all page buttons, page links, and all detected controls. Results are paged in groups of eight with Previous/More controls. In the default view, typing a name searches across all detected controls, including outside the dialog. Snapshot limits and embedded-frame exclusions still apply.
+
+### Guided Gmail email (Alt+E)
+
+The Email guide below the search/question form opens or selects a Gmail compose window, guides recipient → subject → message entry, and offers review, editing, keeping a draft, or sending. Alt+1–4 selects a step; Alt+C opens Compose or applies a field. Review → Send email opens a separate final confirmation; only its Send this email now button or Alt+Shift+S sends. Each field is verified before advancing. Sending requires a fresh one-use review and checks for a new Gmail success notice; uncertain outcomes are not retried. Same-document compose transitions preserve the task. No model calls are made; adding attachments remains deferred. See [Email draft guide](docs/EMAIL-DRAFT-GUIDE.md) for recovery, limitations, and test coverage. Reload the extension and refresh Gmail before live testing.

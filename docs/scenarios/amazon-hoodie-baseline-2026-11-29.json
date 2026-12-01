@@ -1,0 +1,61 @@
+{
+  "type": "Agent-assisted development walkthrough; not a low-vision participant study",
+  "task": "Search web for Amazon, open Amazon.ca, search hoodie, select first product in Medium or Large, approach checkout",
+  "outcome": "Added one hoodie to cart; stopped at checkout entry because checkout includes 33 items. No order placed.",
+  "product": {
+    "name": "Amazon Essentials Boys Fleece Pullover Hoodie Sweatshirts",
+    "colour": "Black",
+    "size": "Medium (children)",
+    "displayedPriceCAD": 21.2
+  },
+  "observations": [
+    {
+      "step": "Web search for Amazon",
+      "method": "GuideScreen search and confirmation",
+      "result": "Search opened; analysis initially failed because local service was stopped."
+    },
+    {
+      "step": "Restore backend",
+      "method": "Agent shell assistance",
+      "result": "Restarted service and verified HTTP 200; retried analysis."
+    },
+    {
+      "step": "Open Amazon.ca",
+      "method": "GuideScreen Alt+1, then Alt+C",
+      "result": "Opened first search result."
+    },
+    {
+      "step": "Enter hoodie",
+      "method": "GuideScreen field menu, one pointer click to select field, sidebar typing and Alt+C",
+      "result": "Confirmed field fill; no submission until separate action."
+    },
+    {
+      "step": "Submit search",
+      "method": "GuideScreen AI suggestion, Alt+2, Alt+C",
+      "result": "Amazon search query hoodie verified; automatic follow-up inspection failed and required another analysis."
+    },
+    {
+      "step": "Open first product",
+      "method": "GuideScreen AI suggestion, Alt+2, Alt+C",
+      "result": "Opened a boys hoodie; first result was not an adult garment."
+    },
+    {
+      "step": "Choose size",
+      "method": "Direct browser assistance, not GuideScreen",
+      "result": "Selected Medium; Black; CA$21.20; in stock."
+    },
+    {
+      "step": "Add to cart",
+      "method": "Direct browser assistance, not GuideScreen",
+      "result": "Added to cart; checkout button shows 33 items."
+    }
+  ],
+  "limitations": [
+    "No human low-vision participant; no NVDA comparison.",
+    "No measured task-completion time or subjective workload.",
+    "Browser automation and direct assistance differ from human keyboard use.",
+    "No checkout completion, payment or order confirmation.",
+    "One test hoodie remains in the cart."
+  ],
+  "privacy": "User authorized analysis of incidental Amazon cart content for this walkthrough after automatic review blocked a request. Report excludes unrelated product details, address and payment data."
+}

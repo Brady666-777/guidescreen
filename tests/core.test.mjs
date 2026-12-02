@@ -96,3 +96,39 @@ test('selectPageControls Main content links & items skips nav clutter and dedupl
   assert.equal(searched.scope,'Searching all detected controls');
   assert.deepEqual(searched.matches.map(e=>e.id),['nav2']);
 });
+test('selectPageControls includes text fields and dropdowns in items, fields, all, and query while keeping buttons/links action-only',()=>{
+  const formSnap={elements:[
+    {id:'q',name:'Search box',tag:'input',role:'searchbox',type:'search',textInput:true,readOnly:false,inNav:false,inMain:true},
+    {id:'ro',name:'Account ID',tag:'input',role:'textbox',type:'text',textInput:true,readOnly:true,inNav:false,inMain:true},
+    {id:'sort',name:'Sort order',tag:'select',role:'combobox',dropdown:true,inNav:false,inMain:true},
+    {id:'go',name:'Submit search',tag:'button',role:'button',inNav:false,inMain:true},
+    {id:'lnk',name:'Help center',tag:'a',role:'link',href:'https://example.org/help',inNav:false,inMain:true}
+  ]};
+  assert.deepEqual(selectPageControls(formSnap,{view:'items'}).matches.map(e=>e.id),['q','sort','go','lnk']);
+  const fields=selectPageControls(formSnap,{view:'fields'});
+  assert.equal(fields.scope,'Text fields & dropdowns');
+  assert.deepEqual(fields.matches.map(e=>e.id),['q','ro','sort']);
+  assert.deepEqual(selectPageControls(formSnap,{view:'buttons'}).matches.map(e=>e.id),['go']);
+  assert.deepEqual(selectPageControls(formSnap,{view:'suggested'}).matches.map(e=>e.id),['go']);
+  assert.deepEqual(selectPageControls(formSnap,{view:'links'}).matches.map(e=>e.id),['lnk']);
+  assert.deepEqual(selectPageControls(formSnap,{view:'all'}).matches.map(e=>e.id),['q','ro','sort','go','lnk']);
+  assert.deepEqual(selectPageControls(formSnap,{view:'buttons',query:'sort'}).matches.map(e=>e.id),['sort']);
+});
+test('selectPageControls separates shopping filters from product items and supports filters view',()=>{
+  const shopSnap={elements:[
+    {id:'f-instock',name:'In Stock',tag:'input',role:'input',type:'checkbox',checked:true,inNav:false,inMain:true,inFilter:true},
+    {id:'f-sale',name:'On Sale',tag:'div',role:'checkbox',checked:'false',inNav:true,inMain:false,inFilter:true},
+    {id:'f-sort',name:'Sort by',tag:'select',role:'select',dropdown:true,inNav:false,inMain:true,inFilter:true},
+    {id:'p1',name:'ASUS ROG Laptop',tag:'a',role:'link',href:'https://shop.test/p/1',inNav:false,inMain:true,inFilter:false,inHeading:true},
+    {id:'save1',name:'Save',tag:'button',role:'button',inNav:false,inMain:true,inFilter:false},
+    {id:'p2',name:'Brita Water Filter Pitcher',tag:'a',role:'link',href:'https://shop.test/p/2',inNav:false,inMain:true,inFilter:false,inHeading:true},
+    {id:'save2',name:'Save',tag:'button',role:'button',inNav:false,inMain:true,inFilter:false}
+  ]};
+  const items=selectPageControls(shopSnap,{view:'items'});
+  assert.equal(items.filterCount,3);
+  assert.deepEqual(items.matches.map(e=>e.id),['p1','p2']);
+  const filters=selectPageControls(shopSnap,{view:'filters'});
+  assert.equal(filters.scope,'Filters & sort');
+  assert.deepEqual(filters.matches.map(e=>e.id),['f-instock','f-sale','f-sort']);
+  assert.deepEqual(selectPageControls(shopSnap,{view:'items',query:'stock'}).matches.map(e=>e.id),['f-instock']);
+});

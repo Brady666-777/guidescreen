@@ -777,3 +777,66 @@ test('content.js tags nav vs main content and heading links for deduplicated Mai
   const {matches}=selectPageControls(snap,{view:'items'});
   assert.deepEqual(matches.map(e=>e.name),['How do visually impaired people browse websites!?','Browsing the Internet for the Visually Impaired']);
 });
+
+test('content.js separates Best Buy and Amazon style filters from product items and protects items from filter-sidebar cap starvation',async({page})=>{
+  const extraFacets=Array.from({length:85},(_,i)=>`<label><input type="checkbox"> Brand ${i}</label>`).join('');
+  await page.route('https://shop-demo.test/**',r=>r.fulfill({
+    body:`
+      <header><a href="https://shop-demo.test/">Store Home</a><input type="search" aria-label="Search Best Buy"></header>
+      <main>
+        <div class="shop-search-facets" id="s-refinements" aria-label="Filters">
+          <fieldset><legend>Availability</legend>
+            <label><input type="checkbox" checked> In Stock</label>
+            <label><input type="checkbox"> Free Shipping</label>
+            <div role="checkbox" aria-checked="false" tabindex="0">On Sale</div>
+          </fieldset>
+          <a href="https://shop-demo.test/?rating=4">4 Stars &amp; Up</a>
+          <a href="https://shop-demo.test/?price=500-750">$500 to $750</a>
+          ${extraFacets}
+        </div>
+        <div class="s-desktop-toolbar">
+          <label for="sort-sel">Sort by</label>
+          <select id="sort-sel"><option>Best Match</option><option>Price Low to High</option></select>
+        </div>
+        <section class="product-grid">
+          <article data-sku-id="1001">
+            <a href="https://shop-demo.test/p/1001"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>
+            <h3><a href="https://shop-demo.test/p/1001">ASUS ROG Zephyrus G14 Laptop</a></h3>
+            <label><input type="checkbox"> Compare</label>
+            <button>Save</button>
+          </article>
+          <div data-component-type="s-search-result" data-asin="B00FILTER">
+            <h2><a href="https://shop-demo.test/p/brita">Brita Water Filter Pitcher</a></h2>
+            <label><input type="checkbox"> Compare</label>
+            <button>Save</button>
+          </div>
+          <div data-component-type="s-search-result" data-asin="B00SONY">
+            <h2><a href="https://shop-demo.test/p/sony">Sony WH-1000XM5 Headphones</a></h2>
+            <button>Save</button>
+          </div>
+        </section>
+      </main>`,
+    contentType:'text/html'
+  }));
+  await page.goto('https://shop-demo.test/');
+  await page.evaluate(()=>{globalThis.chrome={runtime:{id:'test',onMessage:{addListener:fn=>globalThis.listener=fn}}};});
+  await page.addScriptTag({path:fileURLToPath(new URL('../extension/content.js',import.meta.url))});
+  const snap=(await page.evaluate(()=>new Promise(resolve=>listener({scope:'guidescreen',kind:'snapshot'},{id:'test'},resolve)))).result;
+  const {selectPageControls}=await import('../extension/core.js');
+  const items=selectPageControls(snap,{view:'items'});
+  const filters=selectPageControls(snap,{view:'filters'});
+  assert.deepEqual(items.matches.map(e=>e.name),['ASUS ROG Zephyrus G14 Laptop','Brita Water Filter Pitcher','Sony WH-1000XM5 Headphones']);
+  assert.ok(items.filterCount>=6);
+  const filterNames=filters.matches.map(e=>e.name);
+  assert.ok(filterNames.includes('In Stock'));
+  assert.ok(filterNames.includes('Free Shipping'));
+  assert.ok(filterNames.includes('On Sale'));
+  assert.ok(filterNames.includes('4 Stars & Up'));
+  assert.ok(filterNames.includes('Sort by'));
+  assert.ok(!filterNames.includes('Brita Water Filter Pitcher'));
+  assert.equal(filters.matches.find(e=>e.name==='In Stock').checked,true);
+  assert.equal(filters.matches.find(e=>e.name==='Free Shipping').checked,false);
+  const onSale=filters.matches.find(e=>e.name==='On Sale');
+  const clicked=await page.evaluate(({target,documentId,snapshotId,url})=>new Promise(resolve=>listener({scope:'guidescreen',kind:'act',action:'click',target,documentId,snapshotId,url},{id:'test'},resolve)),{target:onSale,documentId:snap.documentId,snapshotId:snap.snapshotId,url:snap.url});
+  assert.equal(clicked.ok,true);
+});

@@ -6,6 +6,29 @@ test('voice commands are explicit and ordinary requests remain goals',()=>{
  assert.deepEqual(voiceCommand('Choose one.'),{kind:'choose',index:0});
  assert.deepEqual(voiceCommand('select three'),{kind:'choose',index:2});
  assert.deepEqual(voiceCommand('read this page'),{kind:'analyze'});
+ assert.deepEqual(voiceCommand('controls'),{kind:'controls'});
+ assert.deepEqual(voiceCommand('browse items.'),{kind:'controls'});
+ assert.deepEqual(voiceCommand('查看控件'),{kind:'controls'});
+ assert.deepEqual(voiceCommand('filters'),{kind:'filters'});
+ assert.deepEqual(voiceCommand('sort'),{kind:'filters'});
+ assert.deepEqual(voiceCommand('筛选'),{kind:'filters'});
+ assert.deepEqual(voiceCommand('items'),{kind:'items'});
+ assert.deepEqual(voiceCommand('products'),{kind:'items'});
+ assert.deepEqual(voiceCommand('商品'),{kind:'items'});
+ assert.deepEqual(voiceCommand('fields'),{kind:'fields'});
+ assert.deepEqual(voiceCommand('find fields'),{kind:'fields'});
+ assert.deepEqual(voiceCommand('next'),{kind:'next'});
+ assert.deepEqual(voiceCommand('more controls.'),{kind:'next'});
+ assert.deepEqual(voiceCommand('下一页'),{kind:'next'});
+ assert.deepEqual(voiceCommand('previous'),{kind:'prev'});
+ assert.deepEqual(voiceCommand('go back'),{kind:'prev'});
+ assert.deepEqual(voiceCommand('上一页'),{kind:'prev'});
+ assert.deepEqual(voiceCommand('read page text'),{kind:'read-text'});
+ assert.deepEqual(voiceCommand('朗读全文'),{kind:'read-text'});
+ assert.equal(voiceCommand('next flight to toronto').kind,'goal');
+ assert.equal(voiceCommand('controls for my thermostat').kind,'goal');
+ assert.equal(voiceCommand('brita water filter pitcher').kind,'goal');
+ assert.equal(voiceCommand('buy filters for air purifier').kind,'goal');
  assert.deepEqual(voiceCommand('scroll down'),{kind:'scroll',direction:'down'});
  assert.deepEqual(voiceCommand('Page Down.'),{kind:'scroll',direction:'down'});
  assert.deepEqual(voiceCommand('scroll up'),{kind:'scroll',direction:'up'});
@@ -108,18 +131,37 @@ test('rapid character echo queues in order without cancelling, and stop clears p
  reader.stop();spoken[3].onend();assert.equal(spoken.length,4);
  reader.speak('New summary');assert.equal(spoken.at(-1).text,'New summary');
 });
-test('controlsAdvice reads visible items 1-8 aloud with pagination and Alt+R guidance',()=>{
+test('controlsAdvice reads visible items 1-8 aloud with pagination, scroll-more, filter separation, checked state, and Alt+R guidance',()=>{
   const text=controlsAdvice({
     scope:'Main content links & items',
     shown:[{name:'First Video'},{name:'Browsing the Internet for the Visually Impaired'}],
-    start:1,total:12,hasPrev:false,hasNext:true,truncated:true
+    start:1,total:12,hasPrev:false,hasNext:true,filterCount:5,truncated:true
   });
   assert.match(text,/Main content links & items\. Showing 1 to 2 of 12\./);
   assert.match(text,/1, First Video\. 2, Browsing the Internet for the Visually Impaired\./);
   assert.match(text,/Alt plus 1 through Alt plus 2/);
   assert.match(text,/Alt plus N for more/);
+  assert.match(text,/5 filters separated; press Alt plus J for filters and sort\./);
   assert.match(text,/Alt plus R to read this list again/);
   assert.match(text,/Alt plus Page Down/);
+
+  const filterList=controlsAdvice({
+    scope:'Filters & sort',
+    shown:[{name:'In Stock',checked:true},{name:'Free Shipping',checked:false}],
+    start:1,total:2,hasPrev:false,hasNext:false
+  });
+  assert.match(filterList,/1, In Stock, checked\. 2, Free Shipping, unchecked\./);
+
+  const scrollEnd=controlsAdvice({
+    scope:'Main content links & items',
+    shown:[{name:'Item 9'}],
+    start:9,total:9,hasPrev:true,hasNext:false,canScrollMore:true,truncated:true
+  });
+  assert.match(scrollEnd,/Alt plus N to scroll down for more or Alt plus U for previous/);
+  assert.ok(!/Alt plus Page Down/.test(scrollEnd));
+
   const empty=controlsAdvice({scope:'Main content links & items',shown:[],start:1,total:0});
   assert.match(empty,/No matching controls/);
+  const emptyScrollable=controlsAdvice({scope:'Main content links & items',shown:[],start:1,total:0,canScrollMore:true});
+  assert.match(emptyScrollable,/Alt plus N to scroll down and check more of the page/);
 });

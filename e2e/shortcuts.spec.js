@@ -20,6 +20,7 @@ test('every function button has a working keybind and read-aloud announces its s
     }});
     window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
     window.SpeechRecognition=class{start(){globalThis.mic=this;}stop(){this.onend?.();}abort(){this.onend?.();}};
+    let scrollY=0;
     const snap={
       title:'Shortcut Coverage Portal',
       url:'https://course.test/',
@@ -68,8 +69,16 @@ test('every function button has a working keybind and read-aloud announces its s
           if(request.kind==='highlight' || request.kind==='clear-highlight')return {ok:true,result:{}};
           if(request.kind==='scroll'){
             globalThis.scrolls.push(request.direction);
-            const down=request.direction==='down';
-            return {ok:true,result:{direction:request.direction,y:down?600:0,maxY:1200,percent:down?50:0,atTop:!down,atBottom:false,moved:true,message:down?'Scrolled down (50% of page). Press Alt+A to analyze this view or Alt+L to find controls.':'Scrolled up to the top of the page (0%). Press Alt+A to analyze this view or Alt+L to find controls.'}};
+            const prevY=scrollY;
+            scrollY=request.direction==='down'?Math.min(1200,scrollY+600):Math.max(0,scrollY-600);
+            const percent=Math.round((scrollY/1200)*100);
+            const atTop=scrollY===0,atBottom=scrollY>=1200,moved=scrollY!==prevY;
+            const message=atTop
+              ?'Scrolled up to the top of the page (0%). Press Alt+A to analyze this view or Alt+L to find controls.'
+              :atBottom
+              ?'Scrolled to the bottom of the page (100%). Press Alt+A to analyze this view or Alt+L to find controls.'
+              :`Scrolled ${request.direction} (${percent}% of page). Press Alt+A to analyze this view or Alt+L to find controls.`;
+            return {ok:true,result:{direction:request.direction,y:scrollY,maxY:1200,percent,atTop,atBottom,moved,message}};
           }
           if(request.kind==='act'){
             globalThis.actions.push({action:request.action,targetId:request.target?.id,text:request.text});
@@ -77,7 +86,15 @@ test('every function button has a working keybind and read-aloud announces its s
           }
           if(request.kind==='read-text')return {ok:true,result:{title:snap.title,url:snap.url,documentId:snap.documentId,text:snap.text,truncated:false}};
           globalThis.snapshotReads=(globalThis.snapshotReads||0)+1;
-          return {ok:true,result:structuredClone(snap)};
+          const out=structuredClone(snap);
+          out.scroll={y:scrollY,maxY:1200,percent:Math.round((scrollY/1200)*100),atTop:scrollY===0,atBottom:scrollY>=1200};
+          if(scrollY>0){
+            out.elements=[
+              {id:'lower-video',name:'Lower Page Video',role:'link',tag:'a',href:'https://course.test/lower'},
+              ...out.elements
+            ];
+          }
+          return {ok:true,result:out};
         }
       }
     };
@@ -223,7 +240,7 @@ test('every function button has a working keybind and read-aloud announces its s
   await page.keyboard.press('Alt+KeyZ');
   await expect(page.locator('#search-proposal')).toBeHidden();
 
-  // Alt+G checks page again (analyzes), Alt+2 selects option, Alt+O focuses target, Alt+Z cancels step.
+  // Alt+G checks page again (analyzes), Alt+2 selects option, Escape stops speech first then cancels step, Alt+O focuses target.
   const readsBeforeG=await page.evaluate(()=>globalThis.snapshotReads || 0);
   await page.keyboard.press('Alt+KeyG');
   await expect.poll(()=>page.evaluate(()=>globalThis.snapshotReads || 0)).toBeGreaterThan(readsBeforeG);
@@ -232,8 +249,15 @@ test('every function button has a working keybind and read-aloud announces its s
   assert.equal(missingChoices,0);
   await page.keyboard.press('Alt+Digit2');
   await expect(page.locator('#proposal')).toBeVisible();
-  await page.keyboard.press('Alt+KeyZ');
+  // While speaking selection advice, first Escape stops speech without cancelling the proposal; second Escape cancels it.
+  await expect(page.locator('#speech-state')).toHaveText('Reading aloud...');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#speech-state')).toHaveText('Reading finished or stopped.');
+  await expect(page.locator('#proposal')).toBeVisible();
+  await expect(page.locator('#status')).toContainText('Reading stopped');
+  await page.keyboard.press('Escape');
   await expect(page.locator('#proposal')).toBeHidden();
+
   await page.keyboard.press('Alt+Digit2');
   await expect(page.locator('#proposal')).toBeVisible();
   await page.keyboard.press('Alt+KeyO');
@@ -257,11 +281,11 @@ test('every function button has a working keybind and read-aloud announces its s
   await page.evaluate(()=>{for(const fn of globalThis.runtimeListeners)fn({kind:'confirm-guide-step',windowId:7},{id:'test'},()=>{});});
   await expect.poll(()=>page.evaluate(()=>actions.at(-1))).toEqual({action:'fill',targetId:'search-box',text:'lenovo laptop'});
 
-  // Alt+L lists controls, reads items 1-8 aloud, supports Alt+N / Alt+U / Alt+R and Up/Down Arrow navigation.
+  // Alt+L lists controls (including text fields), reads items 1-8 aloud, supports Alt+N / Alt+U / Alt+R, smart auto-scroll at end of Alt+N, and Up/Down Arrow navigation.
   const listStart=await page.evaluate(()=>spoken.length);
   await page.keyboard.press('Alt+KeyL');
   await page.locator('#page-controls button').first().waitFor();
-  await expect.poll(()=>readSpokenSince(listStart)).toMatch(/Main content links & items\. Showing 1 to 8 of 11\..*1, Upload assignment\. 2, Action 1\..*Alt plus N for more/);
+  await expect.poll(()=>readSpokenSince(listStart)).toMatch(/Main content links & items\. Showing 1 to 8 of 12\..*1, Upload assignment\. 2, Search box\..*Alt plus N for more/);
   const controlShortcuts=await page.evaluate(()=>[...document.querySelectorAll('#page-controls button')].map(b=>b.getAttribute('aria-keyshortcuts')));
   assert.deepEqual(controlShortcuts,['Alt+1','Alt+2','Alt+3','Alt+4','Alt+5','Alt+6','Alt+7','Alt+8']);
 
@@ -277,21 +301,56 @@ test('every function button has a working keybind and read-aloud announces its s
   await expect(page.locator('#controls-filter')).toBeFocused();
   assert.equal(await page.locator('#page-controls button').count(),8);
 
-  // Alt+N reads next page (9-11) aloud; Alt+R repeats it; Alt+U reads page 1 (1-8) aloud again.
+  // Text fields view inside Alt+L selects Search box directly into #field-editor.
+  await page.locator('#controls-view').selectOption('fields');
+  await expect(page.locator('#page-controls button')).toHaveCount(1);
+  await expect(page.locator('#page-controls button').first()).toContainText('Search box');
+  await page.keyboard.press('Alt+Digit1');
+  await expect(page.locator('#field-text')).toBeFocused();
+  await page.keyboard.press('Alt+KeyZ');
+  await page.locator('#controls-view').selectOption('items');
+
+  // Alt+N reads next page (9-12) aloud and switches button to "Scroll down for more controls".
   const nextStart=await page.evaluate(()=>spoken.length);
   await page.keyboard.press('Alt+KeyN');
   await expect(page.locator('#controls-status')).toContainText('Showing 9');
-  await expect.poll(()=>readSpokenSince(nextStart)).toMatch(/Showing 9 to 11 of 11\..*1, Action 8\..*Alt plus U for previous/);
+  await expect(page.locator('#controls-next')).toHaveText('Scroll down for more controls');
+  await expect.poll(()=>readSpokenSince(nextStart)).toMatch(/Showing 9 to 12 of 12\..*1, Action 7\..*Alt plus N to scroll down for more or Alt plus U for previous/);
   const repeatListStart=await page.evaluate(()=>spoken.length);
   await page.keyboard.press('Alt+KeyR');
-  await expect.poll(()=>readSpokenSince(repeatListStart)).toMatch(/Showing 9 to 11 of 11\..*Action 8/);
+  await expect.poll(()=>readSpokenSince(repeatListStart)).toMatch(/Showing 9 to 12 of 12\..*Action 7/);
+
+  // Pressing Alt+N at the end of the list automatically scrolls the page down and reads the newly visible controls aloud.
+  const autoScrollStart=await page.evaluate(()=>spoken.length);
+  await page.keyboard.press('Alt+KeyN');
+  await expect.poll(()=>page.evaluate(()=>scrolls.at(-1))).toBe('down');
+  await expect(page.locator('#page-controls button').first()).toContainText('Lower Page Video');
+  await expect.poll(()=>readSpokenSince(autoScrollStart)).toMatch(/Scrolled down \(50% of page\)\. Main content links & items\..*1, Lower Page Video/);
+
+  // Scroll back up so page 1 tests work cleanly, then verify Alt+N / Alt+U and voice commands ("controls", "next", "previous").
+  await page.keyboard.press('Alt+PageUp');
+  await page.keyboard.press('Alt+KeyL');
+  await page.locator('#page-controls button').first().waitFor();
+  await page.keyboard.press('Alt+KeyN');
+  await expect(page.locator('#controls-status')).toContainText('Showing 9');
   const prevStart=await page.evaluate(()=>spoken.length);
   await page.keyboard.press('Alt+KeyU');
   await expect(page.locator('#controls-status')).toContainText('Showing 1');
-  await expect.poll(()=>readSpokenSince(prevStart)).toMatch(/Showing 1 to 8 of 11\..*Upload assignment/);
+  await expect.poll(()=>readSpokenSince(prevStart)).toMatch(/Showing 1 to 8 of 12\..*Upload assignment/);
   await page.keyboard.press('Alt+Digit1');
   await expect(page.locator('#proposal')).toBeVisible();
   await page.keyboard.press('Alt+KeyZ');
+
+  // Voice commands: "controls", "next", "previous".
+  await page.keyboard.press('Alt+KeyV');
+  await page.evaluate(()=>globalThis.mic.onresult({results:[[{transcript:'controls'}]]}));
+  await expect(page.locator('#controls-status')).toContainText('Showing 1');
+  await page.keyboard.press('Alt+KeyV');
+  await page.evaluate(()=>globalThis.mic.onresult({results:[[{transcript:'next'}]]}));
+  await expect(page.locator('#controls-status')).toContainText('Showing 9');
+  await page.keyboard.press('Alt+KeyV');
+  await page.evaluate(()=>globalThis.mic.onresult({results:[[{transcript:'previous'}]]}));
+  await expect(page.locator('#controls-status')).toContainText('Showing 1');
 
   // Alt+I repeats status.
   const repeatStart=await page.evaluate(()=>spoken.length);
@@ -306,6 +365,103 @@ test('every function button has a working keybind and read-aloud announces its s
   await page.keyboard.press('Alt+Shift+KeyC');
   await page.locator('#status').waitFor();
   await expect(page.locator('#status')).toContainText('Session log cleared');
+
+  assert.deepEqual(errors,[]);
+});
+
+test('Alt+L separates shopping filters from product items with Alt+J toggle and voice filters/items commands',async({page})=>{
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.route('https://shop-panel.guidescreen.test/**',async route=>{
+    const name=new URL(route.request().url()).pathname.slice(1)||'panel.html';
+    if(!['panel.html','panel.css','panel.js','core.js','page-access.js','search.js','speech.js','capture.js','focus.js','focus-speech.js','task-layout.js','shortcuts.js','email-task.js'].includes(name))return route.fulfill({status:404,body:''});
+    await route.fulfill({body:await readFile(new URL(`../extension/${name}`,import.meta.url)),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html'});
+  });
+  await page.addInitScript(()=>{
+    globalThis.spoken=[];
+    Object.defineProperty(window,'speechSynthesis',{value:{
+      cancel:()=>{},pause:()=>{},resume:()=>{},
+      speak:u=>{globalThis.spoken.push(u.text);globalThis.lastUtterance=u;}
+    }});
+    window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+    window.SpeechRecognition=class{start(){globalThis.mic=this;}stop(){this.onend?.();}abort(){this.onend?.();}};
+    const snap={
+      title:'Best Buy — Laptops',
+      url:'https://www.bestbuy.test/search?q=laptop',
+      documentId:'doc-shop',
+      snapshotId:'snap-shop',
+      text:'Laptops',
+      focus:null,
+      elements:[
+        {id:'f1',name:'In Stock',role:'checkbox',tag:'input',type:'checkbox',checked:true,inNav:false,inMain:true,inFilter:true},
+        {id:'f2',name:'Free Shipping',role:'checkbox',tag:'input',type:'checkbox',checked:false,inNav:false,inMain:true,inFilter:true},
+        {id:'f3',name:'Sort by',role:'select',tag:'select',dropdown:true,options:[{index:0,label:'Best Match',disabled:false},{index:1,label:'Price Low to High',disabled:false}],selectedIndex:0,inNav:false,inMain:true,inFilter:true},
+        {id:'p1',name:'ASUS ROG Zephyrus G14',role:'link',tag:'a',href:'https://www.bestbuy.test/p/1',inNav:false,inMain:true,inFilter:false,inHeading:true},
+        {id:'p2',name:'Brita Water Filter Pitcher',role:'link',tag:'a',href:'https://www.bestbuy.test/p/2',inNav:false,inMain:true,inFilter:false,inHeading:true}
+      ],
+      searchResults:[],
+      contentRegions:[]
+    };
+    globalThis.chrome={
+      runtime:{id:'test',getURL:p=>`https://shop-panel.guidescreen.test/${p}`,onMessage:{addListener:()=>{}},sendMessage:async m=>chrome.tabs.sendMessage(m.tabId,m.request)},
+      commands:{getAll:async()=>[]},
+      windows:{getCurrent:async()=>({id:9})},
+      storage:{local:{get:async()=>({mode:'demo',language:'en-US',autoRead:true,speakFocus:false,speakTyped:false}),set:async()=>{}},session:{get:async()=>({}),set:async()=>{}}},
+      scripting:{executeScript:async()=>{}},
+      permissions:{contains:async()=>true,remove:async()=>true,request:async()=>true},
+      tabs:{
+        query:async()=>[{id:1,windowId:9,url:snap.url}],
+        create:async()=>{},onActivated:{addListener:()=>{}},onUpdated:{addListener:()=>{}},
+        sendMessage:async(id,request)=>{
+          if(request.kind==='highlight' || request.kind==='clear-highlight')return {ok:true,result:{}};
+          return {ok:true,result:structuredClone(snap)};
+        }
+      }
+    };
+  });
+  const readSpokenSince=start=>page.evaluate(n=>{
+    for(let i=0;i<12 && globalThis.lastUtterance?.onend;i++){
+      const fn=globalThis.lastUtterance.onend;
+      globalThis.lastUtterance.onend=null;
+      fn();
+    }
+    return globalThis.spoken.slice(n).join(' ').replace(/\s+/g,' ').trim();
+  },start);
+
+  await page.goto('https://shop-panel.guidescreen.test/panel.html');
+  await page.waitForFunction(()=>!!document.getElementById('controls-filters'));
+
+  // Alt+L shows ONLY the 2 product items, and announces 3 filters separated (Alt+J).
+  const itemsStart=await page.evaluate(()=>spoken.length);
+  await page.keyboard.press('Alt+KeyL');
+  await expect(page.locator('#page-controls button')).toHaveCount(2);
+  await expect(page.locator('#controls-filters')).toBeVisible();
+  await expect(page.locator('#controls-filters')).toHaveText('Filters & sort (3)');
+  await expect.poll(()=>readSpokenSince(itemsStart)).toMatch(/1, ASUS ROG Zephyrus G14\. 2, Brita Water Filter Pitcher\..*3 filters separated; press Alt plus J for filters and sort\./);
+
+  // Alt+J switches to Filters & sort and announces checked/unchecked states.
+  const filtersStart=await page.evaluate(()=>spoken.length);
+  await page.keyboard.press('Alt+KeyJ');
+  await expect(page.locator('#page-controls button')).toHaveCount(3);
+  await expect(page.locator('#controls-filters')).toHaveText('Back to page items');
+  await expect(page.locator('#page-controls button').nth(0)).toContainText('In Stock (checkbox) — checked');
+  await expect(page.locator('#page-controls button').nth(1)).toContainText('Free Shipping (checkbox) — unchecked');
+  await expect.poll(()=>readSpokenSince(filtersStart)).toMatch(/Filters & sort\. Showing 1 to 3 of 3\. 1, In Stock, checked\. 2, Free Shipping, unchecked\. 3, Sort by\./);
+
+  // Alt+J switches back to product items.
+  await page.keyboard.press('Alt+KeyJ');
+  await expect(page.locator('#page-controls button')).toHaveCount(2);
+  await expect(page.locator('#page-controls button').first()).toContainText('ASUS ROG Zephyrus G14');
+
+  // Voice commands "filters" and "items" jump directly between views.
+  await page.keyboard.press('Alt+KeyV');
+  await page.evaluate(()=>globalThis.mic.onresult({results:[[{transcript:'filters'}]]}));
+  await expect(page.locator('#controls-view')).toHaveValue('filters');
+  await expect(page.locator('#page-controls button')).toHaveCount(3);
+  await page.keyboard.press('Alt+KeyV');
+  await page.evaluate(()=>globalThis.mic.onresult({results:[[{transcript:'items'}]]}));
+  await expect(page.locator('#controls-view')).toHaveValue('items');
+  await expect(page.locator('#page-controls button')).toHaveCount(2);
 
   assert.deepEqual(errors,[]);
 });

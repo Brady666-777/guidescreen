@@ -24,21 +24,27 @@ export function planAdvice({summary,options,results=[],elements=[],voiceAvailabl
   return formatForSpeech(`${summary}\n${options.length===1?'Next step':'Next steps'}: ${next}. ${countNote}${selectHint}${voiceHint} Press Control+Space to pause reading, Alt+S to stop reading, Alt+Q for the search box, or Alt+K for shortcut help.`);
 }
 
-export function controlsAdvice({scope='Main content links & items',shown=[],start=1,total=0,hasPrev=false,hasNext=false,truncated=false}) {
+export function controlsAdvice({scope='Main content links & items',shown=[],start=1,total=0,hasPrev=false,hasNext=false,canScrollMore=false,filterCount=0,truncated=false}) {
+  const filterNote=filterCount>0?` ${filterCount} ${filterCount===1?'filter':'filters'} separated; press Alt+J for filters and sort.`:'';
   if(!shown.length){
-    return formatForSpeech(`${scope}. No matching controls. Try another view or search by name. Press Alt+R to read again, or Alt+K for shortcut help.`);
+    const moreHint=canScrollMore?' Press Alt+N to scroll down and check more of the page, or':' Try another view or search by name. Press';
+    return formatForSpeech(`${scope}. No matching controls.${moreHint} Alt+R to read again, or Alt+K for shortcut help.${filterNote}`);
   }
   const end=start+shown.length-1;
-  const items=shown.map((item,i)=>`${i+1}, ${item.name}`).join('. ');
+  const items=shown.map((item,i)=>{
+    const state=item.checked===true || item.checked==='true'?', checked':(item.checked===false || item.checked==='false'?', unchecked':'');
+    return `${i+1}, ${item.name}${state}`;
+  }).join('. ');
   const pickHint=shown.length===1
     ?'Press Alt+1 to select it'
     :`Press Alt+1 through Alt+${shown.length} to select an item`;
   const pageParts=[];
   if(hasNext)pageParts.push('Alt+N for more');
+  else if(canScrollMore)pageParts.push('Alt+N to scroll down for more');
   if(hasPrev)pageParts.push('Alt+U for previous');
   const pageHint=pageParts.length?`, ${pageParts.join(' or ')}`:'';
-  const truncNote=truncated?' Some lower items may need Alt+PageDown then Alt+L.':'';
-  return formatForSpeech(`${scope}. Showing ${start} to ${end} of ${total}. ${items}. ${pickHint}${pageHint}, Up and Down Arrow to browse, or Alt+R to read this list again.${truncNote}`);
+  const truncNote=truncated && !canScrollMore?' Some lower items may need Alt+PageDown then Alt+L.':'';
+  return formatForSpeech(`${scope}. Showing ${start} to ${end} of ${total}. ${items}. ${pickHint}${pageHint}, Up and Down Arrow to browse, or Alt+R to read this list again.${filterNote}${truncNote}`);
 }
 
 export function selectionAdvice({selected,option,region=null,canFill=false,focusDisabled=false,clickLabel='Confirm this step',explanation='',voiceAvailable=true}) {
@@ -76,6 +82,13 @@ export function voiceCommand(text) {
   if(commands[value])return {kind:commands[value]};
   const english={'read this page':'analyze','analyze this page':'analyze','analyse this page':'analyze','stop reading':'stop','pause reading':'pause','resume reading':'resume','read again':'repeat','repeat summary':'repeat','confirm search':'confirm','confirm opening':'confirm'};
   if(english[value])return {kind:english[value]};
+  if(/^(controls|page controls|find controls|list controls|show controls|browse page|browse items|all items|页面控件|查看控件|所有选项)$/.test(value))return {kind:'controls'};
+  if(/^(filters|filter|show filters|page filters|find filters|sort|sort and filter|filters and sort|筛选|过滤|排序)$/.test(value))return {kind:'filters'};
+  if(/^(items|products|results|show items|show products|back to items|商品|结果|查看商品)$/.test(value))return {kind:'items'};
+  if(/^(fields|text fields|find fields|list fields|输入框|查找输入框)$/.test(value))return {kind:'fields'};
+  if(/^(next|more|more controls|next page|next items|下一页|更多|更多控件)$/.test(value))return {kind:'next'};
+  if(/^(previous|prev|previous controls|previous page|previous items|go back|上一页|上一批)$/.test(value))return {kind:'prev'};
+  if(/^(read page text|read full page|read all text|read without ai|朗读全文|读全文)$/.test(value))return {kind:'read-text'};
   if(/^(scroll down|page down|scroll page down|向下滚动|往下翻)$/.test(value))return {kind:'scroll',direction:'down'};
   if(/^(scroll up|page up|scroll page up|向上滚动|往上翻)$/.test(value))return {kind:'scroll',direction:'up'};
   const choice=value.match(/^(?:choose|select|option)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})$/);

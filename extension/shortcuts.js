@@ -10,6 +10,7 @@ export function installShortcuts({confirm,cancel=()=>{},say=()=>{}}) {
     KeyG:['refresh','Check the page again'],
     KeyH:['read-welcome','Read welcome message'],
     KeyI:['repeat','Repeat status'],
+    KeyJ:['controls-filters','Switch between page items and filters'],
     KeyL:['list-controls','Find page controls without AI'],
     KeyM:['microphone-setup','Enable microphone'],
     KeyN:['controls-next','More controls'],
@@ -85,7 +86,7 @@ export function installShortcuts({confirm,cancel=()=>{},say=()=>{}}) {
   addShortcut(read,'Alt+R');syncTitle(read,'Read shortcut help aloud');
 
   const readingIds=new Set(['voice','microphone-setup','read-page-text','read-again','pause-read','stop-read','read-welcome','auto-read','speak-focus','speak-typed','speech-rate','continue-reading']);
-  const fieldIds=new Set(['list-fields','guide-form','field-text','field-select','fill-field','list-controls','controls-view','controls-filter','controls-prev','controls-next']);
+  const fieldIds=new Set(['list-fields','guide-form','field-text','field-select','fill-field','list-controls','controls-view','controls-filter','controls-prev','controls-next','controls-filters']);
   const settingIds=new Set(['keep-focus','grant-browsing','revoke-browsing','mode','token','screenshot','language','export','clear','email-auto-offer']);
   const aliases={
     voice:'mic microphone talk speak dictation listen',
@@ -114,6 +115,7 @@ export function installShortcuts({confirm,cancel=()=>{},say=()=>{}}) {
     'field-text':'type enter text input form field',
     'list-controls':'buttons links elements page controls',
     'controls-filter':'search filter buttons links controls',
+    'controls-filters':'filter filters sort facet facets refine price brand rating shopping items products',
     'controls-prev':'previous page back controls',
     'controls-next':'next page more controls',
     'email-start':'gmail mail message inbox draft compose',

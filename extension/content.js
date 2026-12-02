@@ -11,7 +11,7 @@
     highlightHost?.remove();highlightHost=null;
     return {message:'Highlight cleared.'};
   }
-  const selector = '[contenteditable],[role=textbox],a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=option],[role=tab],[tabindex],h1,h2,h3,h4,h5,h6,[role=heading],main,nav,section[aria-label],[role=region],[role=main],table';
+  const selector = '[contenteditable],[role=textbox],a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=option],[role=tab],[role=checkbox],[role=radio],[role=switch],[tabindex],h1,h2,h3,h4,h5,h6,[role=heading],main,nav,section[aria-label],[role=region],[role=main],table';
   const clean = (value, max = 200) => String(value || '').replace(/\s+/g, ' ').trim().slice(0, max);
   const visible = el => {
     const style = getComputedStyle(el);
@@ -24,6 +24,56 @@
     el.getAttribute('aria-label') || Array.from(el.labels || []).map(labelText).join(' ') ||
     (el.matches('input,textarea,select') || el.isContentEditable ? el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || (el.isContentEditable?'Editable text':'') : el.innerText || el.getAttribute('title')) || 'Unnamed control'
   );
+  const PRODUCT_CARD_SELECTOR = 'article,[data-component-type="s-search-result"],[data-asin]:not([data-asin=""]),[data-sku-id],[itemtype*="Product"]';
+  const FILTER_ATTR_RE = /(?:^|[\s_-])(?:s-refinements|refinements?|facets?|facet[a-z0-9_-]*|filters?(?:[-_]?(?:panel|sidebar|rail|list|bar|group|drawer|menu|section|container|wrap|chips?|pills?|nav))?|search[-_]?facets?|sort[-_]?(?:bar|by|menu|select|dropdown)|s-desktop-toolbar)(?:$|[\s_-])/i;
+  const FILTER_LABEL_RE = /\b(?:filters?|facets?|refinements?|refine(?:\s+by)?|narrow(?:\s+by)?|sort(?:\s+by)?)\b/i;
+  const EXACT_FILTER_CONTROL_RE = /^(?:filters?|all\s+filters|more\s+filters|show\s+filters?|hide\s+filters?|clear(?:\s+all)?(?:\s+filters?)?|reset(?:\s+all)?(?:\s+filters?)?|sort(?:\s+by)?(?::.*)?|compare|featured|best\s+selling|top\s+rated|newest(?:\s+arrivals)?|price:\s*low\s+to\s+high|price:\s*high\s+to\s+low|\d(?:\.\d)?\s*stars?\s*(?:&|and)\s*up|(?:under|over|below|above)\s*[$£€¥]\s*\d[\d,.]*|[$£€¥]\s*\d[\d,.]*\s*(?:to|-|–)\s*[$£€¥]?\s*\d[\d,.]*)$/i;
+  function elementAttrString(node) {
+    return [
+      node.id,
+      typeof node.className === 'string' ? node.className : '',
+      node.getAttribute?.('data-testid'),
+      node.getAttribute?.('data-component-type'),
+      node.getAttribute?.('data-automation'),
+      node.getAttribute?.('data-test')
+    ].filter(Boolean).join(' ');
+  }
+  function containerLabel(node) {
+    const aria = node.getAttribute?.('aria-label') || '';
+    if (aria) return aria;
+    const labelledBy = node.getAttribute?.('aria-labelledby');
+    if (labelledBy) return labelledBy.split(/\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ');
+    return '';
+  }
+  function inFilterContainer(el) {
+    for (let node = el.parentElement, depth = 0; node && depth < 12; node = node.parentElement, depth++) {
+      if (node === document.body || node === document.documentElement || node.matches('main,[role=main]')) break;
+      if (node.matches(PRODUCT_CARD_SELECTOR)) return false;
+      if (FILTER_ATTR_RE.test(elementAttrString(node))) return true;
+      const lbl = containerLabel(node);
+      if (lbl && FILTER_LABEL_RE.test(lbl)) return true;
+      if (node.tagName === 'FIELDSET' && node.querySelector('input[type=checkbox],input[type=radio],[role=checkbox],[role=radio]')) return true;
+      if (node.matches('aside,[role=complementary]') && node.querySelector('input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],select')) return true;
+    }
+    return false;
+  }
+  function isFilterControl(el, label) {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    const isCheckLike = type === 'checkbox' || type === 'radio' || role === 'checkbox' || role === 'radio' || role === 'switch';
+    const cleanLabel = String(label || '').trim();
+    if (isCheckLike && /^compare$/i.test(cleanLabel)) return true;
+    if (inFilterContainer(el)) return true;
+    if (el.closest(PRODUCT_CARD_SELECTOR)) return false;
+    if (isCheckLike && !el.closest('tr,[role=row],[role=grid],form[action*="login"],form[action*="signin"]')) {
+      const group = el.closest('ul,ol,fieldset,[role=group],[role=list],[role=radiogroup],section,aside,div');
+      if (group && group.querySelectorAll('input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]').length >= 2) return true;
+    }
+    if (el.hasAttribute('aria-pressed') && el.closest('[role=toolbar],[role=tablist],[role=group],ul,nav,section')) return true;
+    if (el.matches('select') && /^sort\b|\bsort\s+by\b/i.test(cleanLabel)) return true;
+    if (cleanLabel && EXACT_FILTER_CONTROL_RE.test(cleanLabel)) return true;
+    return false;
+  }
   function scrollContainer() {
     const root=document.scrollingElement || document.documentElement;
     if(root && root.scrollHeight > Math.max(window.innerHeight, root.clientHeight) + 8)return {container:root,isWindow:true};
@@ -101,10 +151,13 @@
     const id = ids.get(el); elements.set(id, el);
     const rect = el.getBoundingClientRect();
     const meta=contentMeta.get(el);
-    return {id, name: meta?.label || name(el), ...(meta?{kind:'content',contentFingerprint:clean(el.innerText,12000)}:{}), tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(),
+    const elName=meta?.label || name(el);
+    const inFilter=!meta && isFilterControl(el, elName);
+    return {id, name: elName, ...(meta?{kind:'content',contentFingerprint:clean(el.innerText,12000)}:{}), tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(),
       dialogId:el.closest('[role=dialog],dialog[open]')?describeDialogId(el.closest('[role=dialog],dialog[open]')):null,
       inNav:!!el.closest('nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],[role=complementary],ytd-guide-renderer,ytd-mini-guide-renderer,ytd-masthead'),
       inMain:!el.closest('nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],[role=complementary],ytd-guide-renderer,ytd-mini-guide-renderer,ytd-masthead') && !!el.closest('main,[role=main],article,ytd-page-manager,ytd-search,ytd-browse,#primary,#contents'),
+      inFilter,
       inHeading:!!el.closest('h1,h2,h3,h4,h5,h6,[role=heading]') || !!el.querySelector?.('h1,h2,h3,h4,h5,h6,[role=heading]'),
       type: richInput(el)?'contenteditable':el.getAttribute('type') || '', disabled: el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true',
       textInput:richInput(el) || el.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],input[type=number]'),
@@ -219,13 +272,23 @@
     // and navigation controls. Keep a bounded share for those surrounding controls
     // while retaining search-result priority and room for main-page content.
     const surroundingLimit=scrolled?40:60;
-    const surrounding=[...document.querySelectorAll('[contenteditable],[role=textbox],a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab]')]
+    const surrounding=[...document.querySelectorAll('[contenteditable],[role=textbox],a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=radio],[role=switch]')]
       .filter(el=>!root.contains(el) && visible(el)).slice(0,surroundingLimit);
     const pageNodes=[...new Set([...root.querySelectorAll(selector),...document.querySelectorAll(selector)].filter(visible))];
     const prioritizedPageNodes=scrolled
       ?[...pageNodes.filter(el=>viewportBand(el)===0),...pageNodes.filter(el=>viewportBand(el)===1),...pageNodes.filter(el=>viewportBand(el)===2)]
       :pageNodes;
-    const all = [...new Set([...document.querySelectorAll('[role=listbox] [role=option]'),...results.map(r=>r.node),...regions.map(r=>r.node),...regions.flatMap(r=>r.sourceNodes),...(dialog?[...dialog.querySelectorAll(selector)]:[]),...surrounding,...prioritizedPageNodes].filter(visible))];
+    // On shopping pages (Best Buy, Amazon, etc.), a huge filter sidebar before
+    // the product grid must not starve product items out of the 250-target cap.
+    const nonFilterNodes=[],filterNodes=[];
+    for(const el of prioritizedPageNodes){
+      if(isFilterControl(el, name(el)))filterNodes.push(el);
+      else nonFilterNodes.push(el);
+    }
+    const balancedPageNodes=filterNodes.length>60 && nonFilterNodes.length>0
+      ?[...nonFilterNodes.slice(0,160),...filterNodes.slice(0,70),...nonFilterNodes.slice(160),...filterNodes.slice(70)]
+      :prioritizedPageNodes;
+    const all = [...new Set([...document.querySelectorAll('[role=listbox] [role=option]'),...results.map(r=>r.node),...regions.map(r=>r.node),...regions.flatMap(r=>r.sourceNodes),...(dialog?[...dialog.querySelectorAll(selector)]:[]),...surrounding,...balancedPageNodes].filter(visible))];
     const items = all.slice(0, 250).map(describe);
     const focused = document.activeElement !== document.body ? document.activeElement : lastFocus;
     const content=pageContent(scroll);
@@ -343,7 +406,7 @@
       if(!field || !visible(field) || !field.form || el.form!==field.form || !['submit','image'].includes(el.type))throw new Error('The form action changed. Find the field and fill it again.');
     }
     if(contentMeta.has(el))throw new Error('This is readable content. Focus it instead of clicking the entire region.');
-    if (!el.matches('a[href],button,summary,input[type=button],input[type=submit],input[type=image],input[type=checkbox],input[type=radio],[role=button],[role=link],[role=option]'))
+    if (!el.matches('a[href],button,summary,input[type=button],input[type=submit],input[type=image],input[type=checkbox],input[type=radio],[role=button],[role=link],[role=option],[role=checkbox],[role=radio],[role=switch]'))
       throw new Error('This control needs manual input. Focus it and use the original page.');
     if (el.matches('a') && !['http:', 'https:'].includes(new URL(el.href).protocol))
       throw new Error('Open this link type manually.');

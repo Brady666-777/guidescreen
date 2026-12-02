@@ -267,7 +267,20 @@
     const results=searchResults(regions);
     const root=primaryRoot();
     const dialogs=[...document.querySelectorAll('[role=dialog],dialog[open]')].filter(visible);
-    const dialog=dialogs.find(el=>el.contains(document.activeElement)) || dialogs.at(-1);
+    // Persistent filter rails and nonmodal cart panes can use role=dialog too.
+    // Only a focused dialog or a genuine overlay should scope the whole task.
+    const taskDialogs=dialogs.filter(el=>{
+      const r=el.getBoundingClientRect();
+      if(r.bottom<=0 || r.top>=innerHeight || r.right<=0 || r.left>=innerWidth)return false;
+      if(el.getAttribute('aria-modal')==='true' || el.matches('dialog[open]'))return true;
+      return el.getAttribute('aria-modal')!=='false' && !FILTER_LABEL_RE.test(containerLabel(el)) && !FILTER_ATTR_RE.test(elementAttrString(el));
+    });
+    const dialog=taskDialogs.find(el=>el.contains(document.activeElement)) || taskDialogs.at(-1);
+    const productLinks=[...document.querySelectorAll(PRODUCT_CARD_SELECTOR)].flatMap(card=>{
+      const link=[...card.querySelectorAll('a[href]')].find(a=>visible(a) && a.querySelector('h2,h3,[role=heading]') && /^https?:/.test(a.href));
+      return link?[link]:[];
+    });
+    if(scrolled)productLinks.sort((a,b)=>viewportBand(a)-viewportBand(b));
     // A crowded main region (such as an inbox) must not displace its toolbar
     // and navigation controls. Keep a bounded share for those surrounding controls
     // while retaining search-result priority and room for main-page content.
@@ -288,7 +301,7 @@
     const balancedPageNodes=filterNodes.length>60 && nonFilterNodes.length>0
       ?[...nonFilterNodes.slice(0,160),...filterNodes.slice(0,70),...nonFilterNodes.slice(160),...filterNodes.slice(70)]
       :prioritizedPageNodes;
-    const all = [...new Set([...document.querySelectorAll('[role=listbox] [role=option]'),...results.map(r=>r.node),...regions.map(r=>r.node),...regions.flatMap(r=>r.sourceNodes),...(dialog?[...dialog.querySelectorAll(selector)]:[]),...surrounding,...balancedPageNodes].filter(visible))];
+    const all = [...new Set([...document.querySelectorAll('[role=listbox] [role=option]'),...results.map(r=>r.node),...regions.map(r=>r.node),...regions.flatMap(r=>r.sourceNodes),...(dialog?[...dialog.querySelectorAll(selector)]:[]),...productLinks.slice(0,80),...surrounding,...balancedPageNodes].filter(visible))];
     const items = all.slice(0, 250).map(describe);
     const focused = document.activeElement !== document.body ? document.activeElement : lastFocus;
     const content=pageContent(scroll);

@@ -28,6 +28,7 @@ export function installShortcuts({confirm,cancel=()=>{},say=()=>{}}) {
     PageDown:['scroll-down','Scroll webpage down']
   };
   const shiftBindings={
+    KeyU:['email-read-unread','Read unread emails'],
     KeyA:['grant-browsing','Allow ordinary websites'],
     KeyC:['clear','Clear session log'],
     KeyE:['export','Export session log'],

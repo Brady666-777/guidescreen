@@ -4,6 +4,18 @@ The guide supports opening a compose window, entering recipient/subject/message,
 
 ## Keyboard workflow
 
+### Read unread email
+
+On Gmail's arrival prompt, **Alt+1** now opens unread inbox conversations; **Alt+2** still starts Compose. The always-available **Read unread emails (Alt+Shift+U)** button starts reading later. This navigates Gmail to `in:inbox is:unread`; opening a conversation may mark it as read.
+
+The sidebar lists sender, subject, and received time for eight loaded conversations at a time. **Alt+1–8** opens the corresponding conversation; **Alt+9** advances the local list page (or returns to its first page). **Alt+D** refreshes the loaded unread list. This is not server-side pagination across the entire mailbox.
+
+Opening reads the sender, subject, and full body of the last expanded message in that conversation. Collapsed messages and attachments are not read. **Alt+1** reads again, **Alt+2** opens the next unread conversation, **Alt+3** returns to the unread list, and **Alt+4** composes a new message to the sender with a Re: subject. This last action is explicitly a new message, not a threaded Gmail reply; the existing body editor and separate final send review apply. Existing compose drafts must be handled before creating it.
+
+Content is extracted locally and spoken without Gemini. No links or attachments are opened automatically. Changed rows, unexpected opened subjects, and changed message navigation reject readback. Unsupported Gmail markup fails explicitly. English Gmail fixture tests cover these paths; live mailbox compatibility remains unverified.
+
+### Compose and send
+
 1. Open Gmail through GuideScreen, then press **Alt+E** to start the Email guide below the search/question form.
 2. If no compose window is open, choose **Open Compose** with **Alt+1** and confirm with **Alt+C**. The guide verifies that the window appeared.
 3. When multiple drafts are open, select the intended one. Alt+1–4 selects the first four; Tab and Enter reach every item.
@@ -53,6 +65,6 @@ Alt+C is registered as a Chrome extension command and routed only to the visible
 
 ## Gmail arrival prompt
 
-With the sidebar visible, entering Gmail or opening GuideScreen on Gmail offers Check email — find Inbox, Compose an email, and Not now. Detection reads only the active tab URL and does not inspect the mailbox or call AI. Check email refreshes the local controls list filtered to Inbox; it does not automatically read or summarize messages. Compose enters the guided workflow. The prompt does not move keyboard focus and appears at most once per tab visit to Gmail in the current sidebar session. It is suppressed while the sidebar is hidden or an email task is active. Disable it with Offer the email guide when I enter Gmail in Setup and preferences. Other email websites are not detected by this version.
+With the sidebar visible, entering Gmail or opening GuideScreen on Gmail offers Read unread emails, Compose an email, and Not now. Detection reads only the active tab URL and does not inspect the mailbox or call AI. Read unread emails lists loaded unread inbox conversations locally; selecting a conversation opens and reads it. Compose enters the guided workflow. The prompt does not move keyboard focus and appears at most once per tab visit to Gmail in the current sidebar session. It is suppressed while the sidebar is hidden or an email task is active. Disable it with Offer the email guide when I enter Gmail in Setup and preferences. Other email websites are not detected by this version.
 
-When the Gmail arrival prompt is visible, Alt+1 checks email (finds Inbox), Alt+2 starts composing, and Alt+3 dismisses it. These choices are announced aloud. Prompt shortcuts take precedence over older page suggestions, ignore held-key repeats, and support the main number row and numpad. Escape also dismisses the prompt. After dismissal, normal page shortcuts resume.
+When the Gmail arrival prompt is visible, Alt+1 lists unread emails, Alt+2 starts composing, and Alt+3 dismisses it. These choices are announced aloud. Prompt shortcuts take precedence over older page suggestions, ignore held-key repeats, and support the main number row and numpad. Escape also dismisses the prompt. After dismissal, normal page shortcuts resume.

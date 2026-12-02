@@ -1,12 +1,41 @@
 # GuideScreen development log
 
-Updated: December 1, 2026 (America/Vancouver)
+Updated: December 2, 2026 (America/Vancouver)
 
 This log summarizes the work recorded in the development conversation and repository. Earlier work is grouped by milestone because precise implementation dates were not recorded for every change. Implemented behavior, automated validation, and live walkthrough results are distinguished below.
 
+## December 2, 2026 — development checkpoint
+
+Prepared the Amazon product-selection correction and unread-email workflow for commit and publication, together with the previously committed Core 8 changes in `cf61abb`.
+
+- Core 8 simplifies introductory shortcut guidance. Shopping filters and sort controls are separated from product items, with Alt+J switching views and expanded voice browsing commands.
+- Amazon's persistent filter dialog no longer suppresses product selection; product-title links have snapshot priority while genuine modal dialogs retain their scope.
+- Unread email supports eight-item lists, full expanded-message reading, repeat/next/back/refresh, and composing a separate reply message with explicit final sending. Reading does not call Gemini.
+- Documentation describes read-status changes, loaded-list limits, unsupported collapsed thread content/attachments, and the distinction between a new reply message and a threaded Gmail reply.
+
+Verification record: the full suite passed with **38 unit and 25 browser tests (63 total)**. After the final navigation/label changes, a parallel follow-up run encountered UI timeouts; a sequential rerun with a 60-second per-test allowance passed all **7 email and shortcut tests**. This rerun is functional evidence, not a performance measurement. No new live mailbox read/send or Amazon purchase was performed. Live compatibility remains pending.
+
+Publication scope excludes the untracked UI/demo artifact ZIPs and folders, demo-video workflow/caption drafts, credentials, and generated test reports. No code changes were made during this checkpoint beyond the previously tested feature work.
+
+## December 1, 2026 — unread email reading
+
+Added unread inbox browsing through the Gmail arrival prompt (Alt+1) and Read unread emails (Alt+Shift+U). Loaded conversations are listed eight at a time with sender, subject and received time. Opening warns about Gmail marking mail read, verifies the selected subject, and speaks the last expanded message body in full. Read again, next unread, return to list, and refresh are available without AI. Stale rows and changed message navigation fail visibly.
+
+Compose a new reply to sender creates a separate message addressed to the verified sender with a Re: subject, then uses the existing body editor/review/send flow. It is not a threaded reply and does not send automatically. Existing drafts block new reply creation. Collapsed thread messages, attachments and server-side mailbox pagination are unsupported.
+
+Validation: 38 unit tests and 25 browser tests passed. Local fixtures cover list paging, full-body reading, next unread, new reply preparation without sending, changed rows/navigation, and existing draft/send safeguards. No live email was read or sent for these tests. Reload the extension and refresh Gmail for live verification.
+
+## December 1, 2026 — Amazon product selection correction
+
+Read-only inspection of the open Amazon hoodie results page found a persistent Filters region with `role=dialog` and a nonmodal cart pane. Neither should scope the main item list as an active overlay. The prior dialog heuristic could prioritize hundreds of filter controls and exclude product links from the limited snapshot and Controls on this page.
+
+Updated task-dialog detection to exclude persistent filter regions and explicitly nonmodal panes, including when focus remains on a filter. Genuine modal dialogs retain priority. Product-heading links are now reserved early in the snapshot so product cards survive navigation/filter clutter and are available to both local selection and AI suggestions.
+
+Validation: 38 unit tests and 24 browser tests passed; the Amazon-style fixture verifies title-link extraction, local selection, one explicitly confirmed click, filter-focus handling, and genuine modal priority. No live product click, cart change, or order was performed. Reloading the extension and refreshing Amazon are required for live retesting; AI selection quality itself remains unverified.
+
 ## December 1, 2026 (later) — full keybind coverage, Alt+C reliability, shortcut help redesign, page scrolling, and Alt+L item browsing
 
-Commits covered: `57d837b`, `4b3d991`, `357079d`, `a93f887` (`main` fast-forward merged to `a93f887`; `origin/main` currently at `357079d`).
+Commits covered: `57d837b`, `4b3d991`, `357079d`, `a93f887`. These changes were subsequently documented in `ff3f681`; earlier remote-branch observations are historical rather than current repository status.
 
 ### Implemented
 

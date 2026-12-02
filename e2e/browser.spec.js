@@ -840,3 +840,23 @@ test('content.js separates Best Buy and Amazon style filters from product items 
   const clicked=await page.evaluate(({target,documentId,snapshotId,url})=>new Promise(resolve=>listener({scope:'guidescreen',kind:'act',action:'click',target,documentId,snapshotId,url},{id:'test'},resolve)),{target:onSale,documentId:snap.documentId,snapshotId:snap.snapshotId,url:snap.url});
   assert.equal(clicked.ok,true);
 });
+
+test('Amazon-style persistent filter dialogs do not hide actionable product links',async({page})=>{
+ const filters=Array.from({length:300},(_,i)=>`<label><input type="checkbox">Filter ${i}</label>`).join('');
+ await page.route('https://shopping-dialog.test/**',r=>r.fulfill({body:`<div role="dialog" aria-modal="false"><button>Cart tool</button></div><div role="dialog" aria-label="Filters">${filters}</div><div data-component-type="s-search-result" data-asin="sample"><a href="/product"><h2>Example hoodie product</h2></a></div>`,contentType:'text/html'}));
+ await page.goto('https://shopping-dialog.test/');
+ await page.evaluate(()=>{globalThis.chrome={runtime:{id:'test',onMessage:{addListener:fn=>globalThis.listener=fn}}};globalThis.productClicks=0;document.querySelector('a').onclick=e=>{e.preventDefault();productClicks++;};});
+ await page.addScriptTag({path:fileURLToPath(new URL('../extension/content.js',import.meta.url))});
+ const send=request=>page.evaluate(request=>new Promise(resolve=>listener({scope:'guidescreen',...request},{id:'test'},resolve)),request);
+ const s=(await send({kind:'snapshot'})).result;
+ assert.equal(s.controlScope,null);
+ const product=s.elements.find(e=>e.tag==='a' && e.name==='Example hoodie product');assert.ok(product);
+ const {selectPageControls}=await import('../extension/core.js');assert.ok(selectPageControls(s).matches.some(e=>e.id===product.id));
+ assert.equal((await send({kind:'act',action:'click',target:product,documentId:s.documentId,snapshotId:s.snapshotId,url:s.url})).ok,true);
+ assert.equal(await page.evaluate(()=>productClicks),1);
+ await page.locator('input').first().focus();
+ assert.equal((await send({kind:'snapshot'})).result.controlScope,null);
+ // A real modal must retain priority over the product grid.
+ await page.evaluate(()=>{const el=document.createElement('div');el.role='dialog';el.setAttribute('aria-modal','true');el.setAttribute('aria-label','Confirm delivery');el.innerHTML='<button>Cancel</button>';document.body.prepend(el);});
+ const modal=(await send({kind:'snapshot'})).result;assert.equal(modal.controlScope.label,'Confirm delivery');
+});

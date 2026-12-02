@@ -20,8 +20,48 @@
   const sendButtons=el=>[...el.querySelectorAll('button,[role=button]')].filter(n=>visible(n) && !n.disabled && n.getAttribute('aria-disabled')!=='true' && /^Send(?:\s*\([^)]*\))?$/.test((n.getAttribute('aria-label') || n.innerText).trim()));
   const notices=()=>[...document.querySelectorAll('[role=alert],[role=status]')].filter(visible);
   let working=false;
+  const unreadRows=new Map();
+  let openedMessage=null;
+  const inboxRows=()=>[...document.querySelectorAll('tr.zA,[role=row][data-thread-id]')].filter(visible);
+  const rowInfo=el=>({id:id(el),sender:(el.querySelector('.yW [email]')?.getAttribute('email') || el.querySelector('.yW')?.textContent || '').trim(),subject:(el.querySelector('.bog')?.textContent || '').trim(),time:(el.querySelector('.xW [title]')?.getAttribute('title') || el.querySelector('.xW')?.textContent || '').trim()});
+  const messageState=()=>{
+    const main=document.querySelector('[role=main]');
+    const bodies=[...(main?.querySelectorAll('.adn') || [])].filter(el=>visible(el) && [...el.querySelectorAll('.a3s')].some(visible));
+    if(!bodies.length)throw Error('No expanded email body was found. Open a message and try again.');
+    const el=bodies.at(-1),body=[...el.querySelectorAll('.a3s')].find(visible),sender=el.querySelector('.gD[email]');
+    if(!sender)throw Error('The message sender could not be verified.');
+    return {sender:sender.getAttribute('email'),senderName:sender.getAttribute('name') || sender.textContent.trim(),subject:main.querySelector('.hP')?.textContent?.trim() || '(No subject)',body:body.innerText,expandedCount:bodies.length};
+  };
+  async function readInbox(req){
+    if(req.action==='unread-list'){
+      const target='#search/'+encodeURIComponent('in:inbox is:unread');
+      const changing=location.hash!==target,previousRows=new Set(inboxRows());
+      if(changing){location.hash=target;await new Promise(resolve=>setTimeout(resolve,600));}
+      const rows=await until(()=>{const rows=inboxRows();return rows.length && (!changing || rows.some(row=>!previousRows.has(row)))?rows:null;});
+      unreadRows.clear();openedMessage=null;
+      if(!rows){if(document.querySelector('[role=main]')?.innerText.includes('No conversations found'))return {documentId,messages:[]};throw Error('Unread messages have not loaded or this Gmail layout is unsupported. Try Read unread emails again.');}
+      const messages=rows.filter(el=>el.classList.contains('zE') || el.getAttribute('data-unread')==='true').map(el=>{const item=rowInfo(el);unreadRows.set(item.id,{el,fingerprint:JSON.stringify(item)});return item;}).filter(item=>item.subject && item.sender);
+      return {documentId,messages};
+    }
+    if(req.documentId!==documentId)throw Error('Gmail reloaded. Refresh unread emails.');
+    if(req.action==='unread-open'){
+      const row=unreadRows.get(req.messageId);
+      if(!row || !visible(row.el) || JSON.stringify(rowInfo(row.el))!==row.fingerprint)throw Error('The unread list changed. Refresh it before opening a message.');
+      const expected=rowInfo(row.el),before=location.hash;row.el.click();
+      const result=await until(()=>{if(location.hash===before || visible(row.el))return null;try{return messageState();}catch{return null;}});
+      if(!result)throw Error('The message did not open in a supported reading view. No content was read.');
+      if(result.subject!==expected.subject)throw Error('The opened conversation does not match the selected subject. Return to the unread list.');
+      openedMessage={hash:location.hash,sender:result.sender,subject:result.subject};return {...result,documentId};
+    }
+    if(req.action==='unread-read'){
+      if(!openedMessage || location.hash!==openedMessage.hash)throw Error('The open message changed. Return to the unread list.');
+      const result=messageState();if(result.sender!==openedMessage.sender || result.subject!==openedMessage.subject)throw Error('The message changed. Return to the unread list.');
+      return {...result,documentId};
+    }
+  }
   async function handle(req){
     if(location.hostname!=='mail.google.com')throw Error('Open Gmail before starting the email draft guide.');
+    if(['unread-list','unread-open','unread-read'].includes(req.action))return readInbox(req);
     if(req.action==='inspect')return {documentId,drafts:dialogs().map(state)};
     if(!['open','fill','review','prepare-send','send'].includes(req.action))throw Error('Unsupported email action.');
     if(req.documentId!==documentId)throw Error('Gmail reloaded. Start the draft guide again. Your sidebar text is retained.');

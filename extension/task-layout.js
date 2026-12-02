@@ -36,7 +36,7 @@ export function installTaskLayout(root=document){
   activate('search');
   root.addEventListener('click',event=>{
     const id=event.target.closest('button')?.id;
-    const task={analyze:'page',refresh:'page','read-page-text':'page','prepare-search':'search','email-start':'email','email-compose':'email','email-inbox':'controls','list-fields':'fields','list-controls':'controls'}[id];
+    const task={analyze:'page',refresh:'page','read-page-text':'page','prepare-search':'search','email-start':'email','email-compose':'email','email-inbox':'email','email-read-unread':'email','list-fields':'fields','list-controls':'controls'}[id];
     if(task)activate(task);
   },true);
   $('goal-form').addEventListener('submit',()=>activate('page'),true);

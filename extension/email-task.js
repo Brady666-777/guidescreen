@@ -3,6 +3,7 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
   const $=id=>document.getElementById(id);
   let active=false,busy=false,serial=0,tabId,doc,state,field,pending,pageURL,sendToken;
   const drafts=new Map(),offered=new Set();
+  let readingInbox=false,unread=[],unreadPage=0,currentMessage;
   let enabled=false,offerRevision=0,pendingAnnouncement=null;
   const isGmail=url=>{try{const address=new URL(url);return address.protocol==='https:' && address.hostname==='mail.google.com';}catch{return false;}};
   async function checkSite(){
@@ -14,7 +15,7 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
       if(!tab?.id || !isGmail(tab.url)){$('email-welcome').hidden=true;if(tab?.id)offered.delete(tab.id);return;}
       if(offered.has(tab.id))return;
       offered.add(tab.id);$('email-welcome').hidden=false;
-      say('Gmail detected. Alt+1: check email. Alt+2: compose an email. Alt+3: not now.');
+      say('Gmail detected. Alt+1: read unread emails. Alt+2: compose an email. Alt+3: not now.');
     }catch{/* URL access may be unavailable until browsing permission is granted. */}
   }
   const offerVisible=()=>!document.hidden && !$('email-welcome').hidden;
@@ -22,7 +23,8 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
   function dismissOffer(){$('email-welcome').hidden=true;offerRevision++;}
   $('email-dismiss').addEventListener('click',dismissOffer);
   $('email-compose').addEventListener('click',()=>{dismissOffer();$('email-start').click();});
-  $('email-inbox').addEventListener('click',()=>{dismissOffer();onCheckMail?.();});
+  $('email-inbox').addEventListener('click',()=>{dismissOffer();startUnread();});
+  $('email-read-unread').addEventListener('click',startUnread);
   $('email-auto-offer').addEventListener('change',()=>{enabled=$('email-auto-offer').checked;dismissOffer();api.storage.local.set({emailAutoOffer:enabled});if(enabled){offered.clear();checkSite();}});
   function setAutoOffer(value){enabled=value!==false;$('email-auto-offer').checked=enabled;if(!enabled)dismissOffer();}
 
@@ -67,7 +69,51 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
     finally{if(token===serial){busy=false;$('email-work').inert=false;if(active){const target=!$('email-editor').hidden?$('email-text'):!$('email-send-confirm').hidden?$('email-cancel-send'):$('email-options').firstElementChild || $('email-check');target?.focus();}const announcement=pendingAnnouncement;pendingAnnouncement=null;if(announcement)say(announcement.text,announcement.manual);}}
   }
   function selectDraft(next){state=next;doc=next.documentId;menu();}
+  async function startUnread(){
+    if(busy)return;prepare();
+    await run(async()=>{
+      const token=serial;active=true;readingInbox=true;state=null;currentMessage=null;
+      $('email-check').textContent='Refresh unread emails (Alt+D)';
+      $('email-work').hidden=false;$('email-editor').hidden=true;$('email-confirm').hidden=true;$('email-review').hidden=true;clearSend();buttons([]);
+      const [tab]=await api.tabs.query({active:true,currentWindow:true});
+      if(token!==serial)return;if(!tab?.id || !isGmail(tab.url))throw Error('Open Gmail before reading unread emails.');
+      tabId=tab.id;pageURL=tab.url.split('#')[0];
+      await api.scripting.executeScript({target:{tabId,frameIds:[0]},files:['gmail-draft.js']});
+      if(token!==serial)return;
+      const identity=await request('identity');if(token!==serial)return;doc=identity.documentId;
+      const result=await request('unread-list');if(token!==serial)return;
+      unread=result.messages;unreadPage=0;showUnread();
+    });
+  }
+  function showUnread(){
+    currentMessage=null;$('email-review').hidden=true;
+    const page=unread.slice(unreadPage*8,unreadPage*8+8);
+    const choices=page.map(message=>[`${message.sender}: ${message.subject}. ${message.time}`,()=>openUnread(message)]);
+    if(unread.length>8)choices.push([unreadPage*8+8<unread.length?'Next eight messages':'Back to first eight messages',()=>{unreadPage=unreadPage*8+8<unread.length?unreadPage+1:0;showUnread();}]);
+    buttons(choices);$('email-options').firstElementChild?.focus();
+    announce(page.length?`Unread inbox conversations loaded on Gmail. Opening one may mark it as read. ${page.map((m,i)=>`Alt+${i+1}: ${m.sender}. ${m.subject}. ${m.time}.`).join(' ')} ${unread.length>8?'Alt+9 changes the list page.':''} Alt+D refreshes unread emails.`:'No unread inbox conversations detected in the loaded list. Alt+D refreshes.');
+  }
+  function showMessage(message){
+    currentMessage=message;
+    const text=`From: ${message.senderName || message.sender} <${message.sender}>.\nSubject: ${message.subject}.\nMessage:\n${message.body}\nEnd of email.`;
+    $('email-review').textContent=text;$('email-review').hidden=false;
+    buttons([['Read again',readReceived],['Next unread email',nextUnread],['Back to unread list',()=>startUnread()],['Compose a new reply to sender',replyToSender]]);
+    announce(`${text}\n${message.expandedCount>1?'This is the last expanded message in the conversation. ':''}Alt+1 read again. Alt+2 next unread. Alt+3 back to list. Alt+4 compose a new message to the sender; this is not a threaded reply.`,true);
+  }
+  async function openUnread(message){await run(async()=>{const token=serial;const result=await request('unread-open',{messageId:message.id});if(token!==serial)return;unread=unread.filter(m=>m.id!==message.id);showMessage(result);});}
+  async function readReceived(){await run(async()=>{const token=serial;const result=await request('unread-read');if(token===serial)showMessage(result);});}
+  async function nextUnread(){await run(async()=>{const token=serial;const result=await request('unread-list');if(token!==serial)return;unread=result.messages;unreadPage=0;if(!unread.length){showUnread();return;}const message=await request('unread-open',{messageId:unread[0].id});if(token===serial){unread=unread.slice(1);showMessage(message);}});}
+  async function replyToSender(){await run(async()=>{
+    const token=serial;const message=await request('unread-read');if(token!==serial)return;
+    const inspected=await request('inspect');if(token!==serial)return;
+    if(inspected.drafts.length)throw Error('A compose draft is already open. Finish or close it before composing a new reply.');
+    state=await request('open');if(token!==serial)return;
+    state=await request('fill',{field:'recipient',text:message.sender,expected:state.recipients});if(token!==serial)return;
+    state=await request('fill',{field:'subject',text:/^re:/i.test(message.subject)?message.subject:`Re: ${message.subject}`,expected:state.subject});if(token!==serial)return;
+    readingInbox=false;showEditor('body');
+  });}
   async function inspect(){
+    readingInbox=false;$('email-check').textContent='Check open drafts again (Alt+D)';
     const token=serial;
     const result=await request('inspect');if(token!==serial)return;
     clearSend();doc=result.documentId;state=null;$('email-editor').hidden=true;$('email-confirm').hidden=true;
@@ -110,7 +156,7 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
   $('email-cancel-send').addEventListener('click',()=>{clearSend();showReview(false);});
   async function finish(){await run(async()=>{const token=serial;const next=await request('review');if(token!==serial)return;state=next;showReview(true);});}
   $('email-start').addEventListener('click',()=>{if(active){pause();$('email-start').focus();announce('Email guide paused. Press Alt+E to reopen it. Unsubmitted text is retained while this sidebar stays open.');return;}if(busy)return;prepare();return run(async()=>{
-    const token=serial;active=true;$('email-work').hidden=false;$('email-review').hidden=true;
+    const token=serial;active=true;readingInbox=false;$('email-work').hidden=false;$('email-review').hidden=true;
     const [tab]=await api.tabs.query({active:true,currentWindow:true});
     if(token!==serial || !active)return;
     if(!tab?.id || !/^https:\/\/mail\.google\.com\//.test(tab.url || ''))throw Error('Open Gmail through GuideScreen first, then press Alt+E to start the email draft guide.');
@@ -119,7 +165,7 @@ export function installEmailTask({say,prepare,onCheckMail,canOffer=()=>true,api=
     if(token!==serial || !active)return;
     await inspect();
   });});
-  $('email-check').addEventListener('click',()=>run(inspect));
+  $('email-check').addEventListener('click',()=>readingInbox?startUnread():run(inspect));
   $('email-text').addEventListener('input',()=>{if(state && field)drafts.set(state.draftId+':'+field,$('email-text').value);});
   $('email-apply').addEventListener('click',()=>run(async()=>{
     const text=$('email-text').value,key=state.draftId+':'+field,token=serial;

@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 async function gmailFixture(page){
   // All Gmail requests are fulfilled locally. No real account is accessed.
-  await page.route('https://mail.google.com/**',r=>r.fulfill({body:'<button gh="cm">Compose</button><main>Unrelated inbox secret</main>',contentType:'text/html'}));
+  await page.route('https://mail.google.com/**',r=>r.fulfill({body:'<button gh="cm">Compose</button><main role="main">Unrelated inbox secret</main>',contentType:'text/html'}));
   await page.goto('https://mail.google.com/mail/u/0/');
   await page.evaluate(()=>{
     globalThis.sent=0;globalThis.sendMode='confirmed';globalThis.opened=0;globalThis.commitRecipient=true;
@@ -20,6 +20,19 @@ async function gmailFixture(page){
       document.body.append(dialog);return dialog;
     };
     document.querySelector('[gh=cm]').onclick=newDraft;
+    globalThis.readMessages=new Set();
+    globalThis.renderUnread=()=>{
+      const main=document.querySelector('main');main.replaceChildren();
+      for(let i=1;i<=10;i++){
+        if(readMessages.has(i))continue;
+        const row=document.createElement('div');row.role='row';row.setAttribute('data-thread-id',String(i));row.className='zA zE';
+        row.innerHTML=`<span class="yW"><span email="sender${i}@example.org">Sender ${i}</span></span><span class="bog">Unread subject ${i}</span><span class="xW"><span title="December 1, 2026">Today</span></span>`;
+        row.onclick=()=>{readMessages.add(i);location.hash='#inbox/message'+i;main.innerHTML=`<h2 class="hP">Unread subject ${i}</h2><div class="adn"><span class="gD" email="sender${i}@example.org" name="Sender ${i}">Sender ${i}</span><div class="a3s">Full message ${i}. Last line of message ${i}.</div></div>`;};
+        main.append(row);
+      }
+      if(!main.children.length)main.textContent='No conversations found';
+    };
+    window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#search/'))renderUnread();});
   });
   await page.addScriptTag({path:fileURLToPath(new URL('../extension/gmail-draft.js',import.meta.url))});
   return request=>page.evaluate(request=>new Promise(resolve=>draftListener({scope:'guidescreen-draft',...request},{id:'fixture'},resolve)),request);
@@ -97,7 +110,7 @@ test('keyboard-only email loop survives Compose navigation and requires explicit
   assert.ok((await page.evaluate(()=>spoken.join(''))).includes('without a mouse.'));
   assert.equal(await gmail.evaluate(()=>opened),0);
   assert.equal(await page.evaluate(()=>modelCalls),0);
-  assert.ok((await page.evaluate(()=>spoken.join(' ').replace(/\s+/g,' '))).includes('Alt+1: check email. Alt+2: compose'));
+  assert.ok((await page.evaluate(()=>spoken.join(' ').replace(/\s+/g,' '))).includes('Alt+1: read unread emails. Alt+2: compose'));
   await page.keyboard.press('Alt+KeyK');
   await expect(page.locator('#command-menu')).toBeVisible();
   await page.keyboard.press('Alt+KeyK');
@@ -123,8 +136,17 @@ test('keyboard-only email loop survives Compose navigation and requires explicit
   await page.locator('#email-auto-offer').check();
   await expect(page.locator('#email-welcome')).toBeVisible();
   await page.keyboard.press('Alt+Digit1');
-  await expect(page.locator('#controls-filter')).toHaveValue('Inbox');
-  await expect(page.locator('#page-controls')).toContainText('Inbox');
+  await expect(page.locator('#email-options button')).toHaveCount(9);
+  await page.keyboard.press('Alt+Digit9');
+  await expect(page.locator('#email-options')).toContainText('Unread subject 9');
+  await page.keyboard.press('Alt+Digit1');
+  await expect(page.locator('#email-review')).toContainText('Full message 9. Last line of message 9.');
+  await page.keyboard.press('Alt+Digit1');
+  await expect(page.locator('#email-review')).toContainText('sender9@example.org');
+  await page.keyboard.press('Alt+Digit2');
+  await expect(page.locator('#email-review')).toContainText('Unread subject 1');
+  assert.equal(await gmail.evaluate(()=>sent),0);
+  await page.keyboard.press('Escape');
   assert.equal(await gmail.evaluate(()=>opened),0);
   assert.equal(await page.evaluate(()=>modelCalls),0);
   await page.locator('#email-auto-offer').uncheck();await page.locator('#email-auto-offer').check();
@@ -239,6 +261,16 @@ test('keyboard-only email loop survives Compose navigation and requires explicit
   assert.equal(await gmail.evaluate(()=>sent),1);
   assert.equal(await page.evaluate(()=>modelCalls),0);
   // A real document replacement must still stop the task.
+  await page.keyboard.press('Alt+Shift+KeyU');
+  await expect(page.locator('#email-status')).toContainText('Unread inbox conversations');
+  await page.keyboard.press('Alt+Digit1');
+  await expect(page.locator('#email-review')).toContainText('Unread subject 2');
+  await page.keyboard.press('Alt+Digit4');
+  await expect(page.locator('#email-field-label')).toHaveText('Message');
+  await expect(gmail.locator('[name=subjectbox]')).toHaveValue('Re: Unread subject 2');
+  await expect(gmail.locator('.recipients')).toHaveText('sender2@example.org');
+  assert.equal(await gmail.evaluate(()=>sent),1);
+  assert.equal(await page.evaluate(()=>modelCalls),0);
   await page.evaluate(()=>{identityOverride=true;updateListeners.forEach(fn=>fn(7,{status:'complete'}));});
   await expect(page.locator('#email-work')).toBeHidden();
   await expect(page.locator('#email-status')).toContainText('Gmail reloaded');
@@ -274,4 +306,19 @@ test('review has no time limit but rejects changed drafts and pending recipients
   assert.equal((await send({...command(),action:'send',sendToken:reviewed.sendToken})).ok,false);
   assert.equal((await send({...command(),action:'prepare-send'})).ok,false);
   assert.equal(await page.evaluate(()=>sent),1);
+});
+
+test('unread adapter rejects stale rows and navigation instead of reading another message',async({page})=>{
+ const send=await gmailFixture(page);
+ let list=(await send({action:'unread-list'})).result;
+ assert.equal(list.messages.length,10);
+ await page.locator('.bog').first().evaluate(el=>el.textContent='Changed subject');
+ assert.equal((await send({action:'unread-open',documentId:list.documentId,messageId:list.messages[0].id})).ok,false);
+ await page.evaluate(()=>renderUnread());
+ list=(await send({action:'unread-list'})).result;
+ const opened=await send({action:'unread-open',documentId:list.documentId,messageId:list.messages[0].id});
+ assert.equal(opened.ok,true);assert.match(opened.result.body,/Last line of message 1/);
+ await page.evaluate(()=>location.hash='#inbox/different');
+ assert.equal((await send({action:'unread-read',documentId:list.documentId})).ok,false);
+ assert.equal(await page.evaluate(()=>sent),0);
 });

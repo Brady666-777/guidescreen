@@ -24,6 +24,77 @@
     el.getAttribute('aria-label') || Array.from(el.labels || []).map(labelText).join(' ') ||
     (el.matches('input,textarea,select') || el.isContentEditable ? el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || (el.isContentEditable?'Editable text':'') : el.innerText || el.getAttribute('title')) || 'Unnamed control'
   );
+  function scrollContainer() {
+    const root=document.scrollingElement || document.documentElement;
+    if(root && root.scrollHeight > Math.max(window.innerHeight, root.clientHeight) + 8)return {container:root,isWindow:true};
+    let best=null,bestScore=0;
+    for(const el of document.querySelectorAll('main,[role=main],article,[role=region],section,div')) {
+      if(!visible(el))continue;
+      const overflowY=getComputedStyle(el).overflowY;
+      if(overflowY!=='auto' && overflowY!=='scroll')continue;
+      if(el.scrollHeight <= el.clientHeight + 20)continue;
+      if(el.clientHeight < Math.min(200, innerHeight * 0.35))continue;
+      const score=el.clientWidth * el.clientHeight;
+      if(score > bestScore){best=el;bestScore=score;}
+    }
+    return best ? {container:best,isWindow:false} : {container:root,isWindow:true};
+  }
+  function scrollState() {
+    const {container,isWindow}=scrollContainer();
+    const viewportHeight=Math.max(1, Math.round(isWindow ? window.innerHeight : (container?.clientHeight || window.innerHeight)));
+    const scrollHeight=Math.round(container?.scrollHeight || viewportHeight);
+    const maxY=Math.max(0, scrollHeight - viewportHeight);
+    const y=Math.max(0, Math.round(isWindow ? window.scrollY : (container?.scrollTop || 0)));
+    const percent=maxY > 0 ? Math.min(100, Math.max(0, Math.round((y / maxY) * 100))) : 0;
+    return {container,isWindow,y,maxY,viewportHeight,percent,atTop:y<=2,atBottom:maxY===0 || y>=maxY-2};
+  }
+  function scrollPage(request={}) {
+    clearHighlight();
+    const direction=['up','down','top','bottom'].includes(request.direction) ? request.direction : 'down';
+    const before=scrollState();
+    const summary=s=>({direction,y:s.y,maxY:s.maxY,percent:s.percent,atTop:s.atTop,atBottom:s.atBottom});
+    if(before.maxY <= 2)return {...summary(before),moved:false,message:'This page fits on one screen and does not scroll.'};
+    if((direction==='up' || direction==='top') && before.atTop)return {...summary(before),moved:false,message:'Already at the top of the page.'};
+    if((direction==='down' || direction==='bottom') && before.atBottom)return {...summary(before),moved:false,message:'Already at the bottom of the page.'};
+    const step=Math.max(160, Math.round(before.viewportHeight * 0.8));
+    const targetY=direction==='top'?0:direction==='bottom'?before.maxY:direction==='up'?Math.max(0, before.y - step):Math.min(before.maxY, before.y + step);
+    if(before.isWindow)window.scrollTo({top:targetY,behavior:'instant'});
+    else if(before.container?.scrollTo)before.container.scrollTo({top:targetY,behavior:'instant'});
+    else if(before.container)before.container.scrollTop=targetY;
+    const after=scrollState();
+    const moved=Math.abs(after.y - before.y) >= 2;
+    if(!moved){
+      return {...summary(after),moved:false,message:direction==='up' || direction==='top'?'Already at the top of the page.':'Already at the bottom of the page.'};
+    }
+    let message;
+    if(after.atTop)message='Scrolled up to the top of the page (0%). Press Alt+A to analyze this view or Alt+L to find controls.';
+    else if(after.atBottom)message='Scrolled down to the bottom of the page (100%). Press Alt+A to analyze this view or Alt+L to find controls.';
+    else message=`Scrolled ${direction==='up'?'up':'down'} (${after.percent}% of page). Press Alt+A to analyze this view or Alt+L to find controls.`;
+    return {...summary(after),moved:true,message};
+  }
+  const viewportBand=el=>{
+    const r=el.getBoundingClientRect();
+    if(r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth)return 0;
+    if(r.bottom > -innerHeight && r.top < innerHeight * 2)return 1;
+    return 2;
+  };
+  function viewportExcerpt(root) {
+    const blockSelector='h1,h2,h3,h4,h5,h6,[role=heading],p,li,tr,article,section,[role=listitem],[role=article],dd,dt,figcaption,blockquote';
+    const candidates=[...root.querySelectorAll(blockSelector)].filter(visible);
+    const ordered=[...candidates.filter(el=>viewportBand(el)===0),...candidates.filter(el=>viewportBand(el)===1)];
+    const seen=new Set(),lines=[];
+    let chars=0;
+    for(const el of ordered) {
+      const text=clean(el.innerText, 800);
+      if(!text || text.length < 3 || seen.has(text))continue;
+      if(lines.some(line=>line.includes(text)))continue;
+      seen.add(text);
+      lines.push(text);
+      chars+=text.length+1;
+      if(chars >= 9000 || lines.length >= 60)break;
+    }
+    return lines.join('\n');
+  }
   function describeDialogId(el){if(!ids.has(el))ids.set(el, `e${++count}`);return ids.get(el);}
   function describe(el) {
     if (!ids.has(el)) ids.set(el, `e${++count}`);
@@ -32,6 +103,9 @@
     const meta=contentMeta.get(el);
     return {id, name: meta?.label || name(el), ...(meta?{kind:'content',contentFingerprint:clean(el.innerText,12000)}:{}), tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(),
       dialogId:el.closest('[role=dialog],dialog[open]')?describeDialogId(el.closest('[role=dialog],dialog[open]')):null,
+      inNav:!!el.closest('nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],[role=complementary],ytd-guide-renderer,ytd-mini-guide-renderer,ytd-masthead'),
+      inMain:!el.closest('nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],[role=complementary],ytd-guide-renderer,ytd-mini-guide-renderer,ytd-masthead') && !!el.closest('main,[role=main],article,ytd-page-manager,ytd-search,ytd-browse,#primary,#contents'),
+      inHeading:!!el.closest('h1,h2,h3,h4,h5,h6,[role=heading]') || !!el.querySelector?.('h1,h2,h3,h4,h5,h6,[role=heading]'),
       type: richInput(el)?'contenteditable':el.getAttribute('type') || '', disabled: el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true',
       textInput:richInput(el) || el.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],input[type=number]'),
       readOnly:!!el.readOnly || el.getAttribute('aria-readonly')==='true',
@@ -91,14 +165,26 @@
     return results;
   }
   const primaryRoot=()=>[...document.querySelectorAll('main,[role=main],article')].find(visible) || document.body;
-  function pageContent() {
-    const root=primaryRoot(),text=root.innerText.trim();
-    return {title:document.title,url:location.href,capturedAt:new Date().toISOString(),text:text.slice(0,24000),truncated:text.length>24000,
+  function pageContent(scroll) {
+    const root=primaryRoot(),fullText=root.innerText.trim();
+    const scrolled=scroll && scroll.y > 40;
+    let combined=fullText;
+    if(scrolled){
+      const excerpt=viewportExcerpt(root);
+      if(excerpt)combined=`[Current scrolled view — ${scroll.percent}% down the page]\n${excerpt}\n\n[Page text from top]\n${fullText}`;
+    }
+    return {title:document.title,url:location.href,capturedAt:new Date().toISOString(),text:combined.slice(0,24000),truncated:fullText.length>24000 || combined.length>24000,
       tables:[...root.querySelectorAll('table')].filter(visible).slice(0,8).map(table=>({caption:clean(table.caption?.innerText),rows:[...table.rows].slice(0,40).map(row=>[...row.cells].slice(0,10).map(cell=>clean(cell.innerText,200)))}))};
   }
-  function semanticContent() {
+  function semanticContent(scroll) {
     const structure='h1,h2,h3,h4,h5,h6,[role=heading],main,nav,[role=main],[role=region],p,li,table';
-    const nodes = [...new Set([...primaryRoot().querySelectorAll(structure),...document.querySelectorAll(structure)])].filter(visible);
+    let nodes = [...new Set([...primaryRoot().querySelectorAll(structure),...document.querySelectorAll(structure)])].filter(visible);
+    if(scroll && scroll.y > 40){
+      const topHeading=nodes.find(el=>el.matches('h1,[role=heading][aria-level="1"]'));
+      const inView=nodes.filter(el=>viewportBand(el)===0);
+      const nearView=nodes.filter(el=>viewportBand(el)===1);
+      nodes=[...new Set([...(topHeading?[topHeading]:[]),...inView,...nearView,...nodes])];
+    }
     const seen = new Set(), blocks = [];
     let chars = 0;
     for (const el of nodes) {
@@ -122,6 +208,8 @@
     snapshotId = newId();
     elements.clear();
     contentMeta=new WeakMap();
+    const scroll=scrollState();
+    const scrolled=scroll.y > 40;
     const regions=contentRegions();
     const results=searchResults(regions);
     const root=primaryRoot();
@@ -130,17 +218,24 @@
     // A crowded main region (such as an inbox) must not displace its toolbar
     // and navigation controls. Keep a bounded share for those surrounding controls
     // while retaining search-result priority and room for main-page content.
+    const surroundingLimit=scrolled?40:60;
     const surrounding=[...document.querySelectorAll('[contenteditable],[role=textbox],a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab]')]
-      .filter(el=>!root.contains(el) && visible(el)).slice(0,60);
-    const all = [...new Set([...document.querySelectorAll('[role=listbox] [role=option]'),...results.map(r=>r.node),...regions.map(r=>r.node),...regions.flatMap(r=>r.sourceNodes),...(dialog?[...dialog.querySelectorAll(selector)]:[]),...surrounding,...root.querySelectorAll(selector),...document.querySelectorAll(selector)].filter(visible))];
+      .filter(el=>!root.contains(el) && visible(el)).slice(0,surroundingLimit);
+    const pageNodes=[...new Set([...root.querySelectorAll(selector),...document.querySelectorAll(selector)].filter(visible))];
+    const prioritizedPageNodes=scrolled
+      ?[...pageNodes.filter(el=>viewportBand(el)===0),...pageNodes.filter(el=>viewportBand(el)===1),...pageNodes.filter(el=>viewportBand(el)===2)]
+      :pageNodes;
+    const all = [...new Set([...document.querySelectorAll('[role=listbox] [role=option]'),...results.map(r=>r.node),...regions.map(r=>r.node),...regions.flatMap(r=>r.sourceNodes),...(dialog?[...dialog.querySelectorAll(selector)]:[]),...surrounding,...prioritizedPageNodes].filter(visible))];
     const items = all.slice(0, 250).map(describe);
     const focused = document.activeElement !== document.body ? document.activeElement : lastFocus;
+    const content=pageContent(scroll);
     return {documentId, snapshotId, url: location.href, title: document.title,
       controlScope:dialog?{id:describeDialogId(dialog),label:name(dialog)}:null,
+      scroll:{y:scroll.y,maxY:scroll.maxY,percent:scroll.percent,atTop:scroll.atTop,atBottom:scroll.atBottom},
       focus: focused && visible(focused) && focused !== document.body ? describe(focused) : null,
-      elements: items, truncated: all.length > 250, pageContent:pageContent(), searchResults:results.map(r=>r.data), contentRegions:regions.map(r=>r.data), semanticContent: semanticContent(),
+      elements: items, truncated: all.length > 250, pageContent:content, searchResults:results.map(r=>r.data), contentRegions:regions.map(r=>r.data), semanticContent: semanticContent(scroll),
       // Never serialize input values. Visible page text can still contain private information.
-      text: clean(document.querySelector('main,[role=main]')?.innerText || document.body.innerText, 14000)};
+      text: scrolled ? clean(content.text, 14000) : clean(document.querySelector('main,[role=main]')?.innerText || document.body.innerText, 14000)};
   }
   const signature = item => JSON.stringify([item.name, item.tag, item.role, item.type, item.href, item.disabled, item.checked, item.expanded,item.contentFingerprint,item.textInput,item.readOnly]);
   function validateTarget(request) {
@@ -263,6 +358,7 @@
     try {
       let result;
       if(request.kind==='snapshot')result=snapshot();
+      else if(request.kind==='scroll')result=scrollPage(request);
       else if(request.kind==='read-text'){
         const text=(document.body?.innerText || '').trim();
         result={text:text.slice(0,200000),truncated:text.length>200000,title:document.title,url:location.href,documentId};

@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createReader,voiceCommand,formatForSpeech,planAdvice,selectionAdvice} from '../extension/speech.js';
+import {createReader,voiceCommand,formatForSpeech,planAdvice,controlsAdvice,selectionAdvice} from '../extension/speech.js';
 
 test('voice commands are explicit and ordinary requests remain goals',()=>{
  assert.deepEqual(voiceCommand('Choose one.'),{kind:'choose',index:0});
  assert.deepEqual(voiceCommand('select three'),{kind:'choose',index:2});
  assert.deepEqual(voiceCommand('read this page'),{kind:'analyze'});
+ assert.deepEqual(voiceCommand('scroll down'),{kind:'scroll',direction:'down'});
+ assert.deepEqual(voiceCommand('Page Down.'),{kind:'scroll',direction:'down'});
+ assert.deepEqual(voiceCommand('scroll up'),{kind:'scroll',direction:'up'});
+ assert.deepEqual(voiceCommand('page up'),{kind:'scroll',direction:'up'});
+ assert.deepEqual(voiceCommand('向下滚动'),{kind:'scroll',direction:'down'});
+ assert.deepEqual(voiceCommand('向上滚动'),{kind:'scroll',direction:'up'});
  assert.deepEqual(voiceCommand('选择一。'),{kind:'choose',index:0});
  assert.deepEqual(voiceCommand('第3个'),{kind:'choose',index:2});
  assert.deepEqual(voiceCommand('确认'),{kind:'confirm'});
@@ -21,6 +27,7 @@ test('voice commands are explicit and ordinary requests remain goals',()=>{
 test('formatForSpeech expands keyboard shortcuts into clear spoken words',()=>{
  assert.equal(formatForSpeech('Press Ctrl+Enter or Alt+C. Esc cancels.'),'Press Control plus Enter or Alt plus C. Escape cancels.');
  assert.equal(formatForSpeech('Alt+Shift+G opens GuideScreen; Ctrl+Space pauses; Shift+Tab moves back.'),'Alt plus Shift plus G opens GuideScreen; Control plus Space pauses; Shift plus Tab moves back.');
+ assert.equal(formatForSpeech('Scroll with Alt+PageUp or Alt+PageDown.'),'Scroll with Alt plus Page Up or Alt plus Page Down.');
 });
 test('planAdvice and selectionAdvice give accurate focus and shortcut instructions',()=>{
  const elements=[{id:'a',name:'Upload assignment'},{id:'b',name:'Course settings'}];
@@ -100,4 +107,19 @@ test('rapid character echo queues in order without cancelling, and stop clears p
  reader.pause();reader.speak('e',{append:true});assert.equal(reader.state,'paused');reader.resume();
  reader.stop();spoken[3].onend();assert.equal(spoken.length,4);
  reader.speak('New summary');assert.equal(spoken.at(-1).text,'New summary');
+});
+test('controlsAdvice reads visible items 1-8 aloud with pagination and Alt+R guidance',()=>{
+  const text=controlsAdvice({
+    scope:'Main content links & items',
+    shown:[{name:'First Video'},{name:'Browsing the Internet for the Visually Impaired'}],
+    start:1,total:12,hasPrev:false,hasNext:true,truncated:true
+  });
+  assert.match(text,/Main content links & items\. Showing 1 to 2 of 12\./);
+  assert.match(text,/1, First Video\. 2, Browsing the Internet for the Visually Impaired\./);
+  assert.match(text,/Alt plus 1 through Alt plus 2/);
+  assert.match(text,/Alt plus N for more/);
+  assert.match(text,/Alt plus R to read this list again/);
+  assert.match(text,/Alt plus Page Down/);
+  const empty=controlsAdvice({scope:'Main content links & items',shown:[],start:1,total:0});
+  assert.match(empty,/No matching controls/);
 });

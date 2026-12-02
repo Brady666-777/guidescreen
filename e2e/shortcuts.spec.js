@@ -11,7 +11,7 @@ test('every function button has a working keybind and read-aloud announces its s
     await route.fulfill({body:await readFile(new URL(`../extension/${name}`,import.meta.url)),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html'});
   });
   await page.addInitScript(()=>{
-    globalThis.spoken=[];globalThis.speechCancels=0;globalThis.actions=[];globalThis.browsingGranted=false;globalThis.runtimeListeners=[];
+    globalThis.spoken=[];globalThis.speechCancels=0;globalThis.actions=[];globalThis.scrolls=[];globalThis.browsingGranted=false;globalThis.runtimeListeners=[];
     Object.defineProperty(window,'speechSynthesis',{value:{
       cancel:()=>{globalThis.speechCancels++;},
       pause:()=>{},
@@ -66,6 +66,11 @@ test('every function button has a working keybind and read-aloud announces its s
         onUpdated:{addListener:()=>{}},
         sendMessage:async(id,request)=>{
           if(request.kind==='highlight' || request.kind==='clear-highlight')return {ok:true,result:{}};
+          if(request.kind==='scroll'){
+            globalThis.scrolls.push(request.direction);
+            const down=request.direction==='down';
+            return {ok:true,result:{direction:request.direction,y:down?600:0,maxY:1200,percent:down?50:0,atTop:!down,atBottom:false,moved:true,message:down?'Scrolled down (50% of page). Press Alt+A to analyze this view or Alt+L to find controls.':'Scrolled up to the top of the page (0%). Press Alt+A to analyze this view or Alt+L to find controls.'}};
+          }
           if(request.kind==='act'){
             globalThis.actions.push({action:request.action,targetId:request.target?.id,text:request.text});
             return {ok:true,result:{message:request.action==='focus'?'Focus moved to target.':request.action==='fill'?'Text filled. Nothing was submitted.':'One click sent.'}};
@@ -103,6 +108,8 @@ test('every function button has a working keybind and read-aloud announces its s
   const focusExpectations=[
     ['#analyze',/Analyze this page\. button\. Alt plus A/],
     ['#prepare-search',/Search the internet \(Control plus Enter\)\. button\. Alt plus W/],
+    ['#scroll-up',/Scroll page up\. button\. Alt plus Page Up/],
+    ['#scroll-down',/Scroll page down\. button\. Alt plus Page Down/],
     ['#stop-read',/Stop reading\. button\. Alt plus S/],
     ['#pause-read',/Pause reading\. button\. Control plus Space/],
     ['#open-commands',/Help \/ Shortcuts \(Alt plus K\)\. button/],
@@ -121,17 +128,84 @@ test('every function button has a working keybind and read-aloud announces its s
     await expect.poll(()=>readSpokenSince(start)).toMatch(pattern);
   }
 
-  // 3. Shortcut help dialog announces shortcuts and supports Alt+R to read aloud.
+  // 2b. Tab / Shift+Tab from document.body stays trapped inside GuideScreen instead of escaping.
+  await page.evaluate(()=>document.activeElement?.blur());
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('main')),true);
+  await page.evaluate(()=>document.activeElement?.blur());
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('main')),true);
+
+  // 3. Shortcut help dialog groups available controls first, supports categories, synonyms, keyboard nav, focus trap, and Alt+R.
+  await page.locator('#analyze').focus();
   await page.keyboard.press('Alt+KeyK');
   await expect(page.locator('#command-menu')).toHaveAttribute('open','');
-  await page.locator('#command-filter').fill('Stop reading');
+  const groupLabels=await page.locator('#command-list optgroup').evaluateAll(els=>els.map(e=>e.label));
+  assert.equal(groupLabels[0],'Available in current step');
+  assert.ok(groupLabels.at(-1).startsWith('Unavailable in this step'));
+  await expect(page.locator('#command-count')).toContainText(/ready now.*total/);
+
+  // Shift+Tab from first control in #command-menu wraps inside #command-menu.
+  await expect(page.locator('#command-filter')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('#command-menu')),true);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#command-filter')).toBeFocused();
+
+  // Category filter hides unavailable controls when set to "Available now".
+  await page.locator('#command-category').selectOption('available');
+  assert.equal(await page.locator('#command-list option:disabled').count(),0);
+  await page.locator('#command-category').selectOption('all');
+
+  // Synonym search ("quiet") matches Stop reading and updates dynamic Run button + Alt+R speech.
+  await page.locator('#command-filter').fill('quiet');
+  await expect(page.locator('#run-command')).toHaveText('Use: Stop reading (Enter)');
+  await expect(page.locator('#run-command')).toBeEnabled();
   const helpStart=await page.evaluate(()=>spoken.length);
   await page.keyboard.press('Alt+KeyR');
   await expect.poll(()=>readSpokenSince(helpStart)).toMatch(/Stop reading\..*Shortcut: Alt plus S/);
+
+  // Keyboard navigation between filter and list (ArrowDown -> list, ArrowUp at top -> filter, / -> filter).
+  await page.locator('#command-filter').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#command-list')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('#command-filter')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('/');
+  await expect(page.locator('#command-filter')).toBeFocused();
+
+  // Conflict & focus-recovery questions give helpful guidance and disable Run when nothing matches.
+  await page.locator('#command-filter').fill('why is alt+c not working');
+  await expect(page.locator('#command-help')).toContainText(/chrome:\/\/extensions\/shortcuts.*Ctrl\+Enter/);
+  await page.locator('#command-filter').fill('force focus');
+  await expect(page.locator('#command-help')).toContainText(/Shift\+F6 or F6/);
+  await page.locator('#command-filter').fill('zzzzzz-no-match');
+  await expect(page.locator('#run-command')).toBeDisabled();
+  await expect(page.locator('#run-command')).toHaveText('No matching control');
+
+  // Pressing Escape closes the dialog and restores focus back to #analyze.
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#command-menu').evaluate(el=>el.open),false);
+  await expect(page.locator('#analyze')).toBeFocused();
+
+  // Double-clicking an enabled option runs it and closes the dialog.
+  await page.keyboard.press('Alt+KeyK');
+  await page.locator('#command-filter').fill('Stop reading');
+  const cancelsBeforeDbl=await page.evaluate(()=>speechCancels);
+  await page.locator('#command-list').dblclick();
+  assert.equal(await page.locator('#command-menu').evaluate(el=>el.open),false);
+  assert.ok(await page.evaluate(()=>speechCancels)>cancelsBeforeDbl);
 
   // 4. Dedicated function keybinds actually work.
+  // Alt+PageDown and Alt+PageUp scroll the active webpage without leaving GuideScreen.
+  await page.keyboard.press('Alt+PageDown');
+  await expect.poll(()=>page.evaluate(()=>scrolls)).toEqual(['down']);
+  await expect(page.locator('#status')).toContainText('Scrolled down (50% of page)');
+  await page.keyboard.press('Alt+PageUp');
+  await expect.poll(()=>page.evaluate(()=>scrolls)).toEqual(['down','up']);
+  await expect(page.locator('#status')).toContainText('Scrolled up to the top');
+
   // Alt+H reads welcome message.
   const welcomeStart=await page.evaluate(()=>spoken.length);
   await page.keyboard.press('Alt+KeyH');
@@ -183,15 +257,38 @@ test('every function button has a working keybind and read-aloud announces its s
   await page.evaluate(()=>{for(const fn of globalThis.runtimeListeners)fn({kind:'confirm-guide-step',windowId:7},{id:'test'},()=>{});});
   await expect.poll(()=>page.evaluate(()=>actions.at(-1))).toEqual({action:'fill',targetId:'search-box',text:'lenovo laptop'});
 
-  // Alt+L lists controls, every page control has Alt+1..8, Alt+N / Alt+U paginate, Alt+1 selects.
+  // Alt+L lists controls, reads items 1-8 aloud, supports Alt+N / Alt+U / Alt+R and Up/Down Arrow navigation.
+  const listStart=await page.evaluate(()=>spoken.length);
   await page.keyboard.press('Alt+KeyL');
   await page.locator('#page-controls button').first().waitFor();
+  await expect.poll(()=>readSpokenSince(listStart)).toMatch(/Main content links & items\. Showing 1 to 8 of 11\..*1, Upload assignment\. 2, Action 1\..*Alt plus N for more/);
   const controlShortcuts=await page.evaluate(()=>[...document.querySelectorAll('#page-controls button')].map(b=>b.getAttribute('aria-keyshortcuts')));
   assert.deepEqual(controlShortcuts,['Alt+1','Alt+2','Alt+3','Alt+4','Alt+5','Alt+6','Alt+7','Alt+8']);
+
+  // ArrowDown from filter box enters #page-controls; ArrowDown/Up browse; Escape returns to filter box.
+  await expect(page.locator('#controls-filter')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#page-controls button').nth(0)).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#page-controls button').nth(1)).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('#page-controls button').nth(0)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#controls-filter')).toBeFocused();
+  assert.equal(await page.locator('#page-controls button').count(),8);
+
+  // Alt+N reads next page (9-11) aloud; Alt+R repeats it; Alt+U reads page 1 (1-8) aloud again.
+  const nextStart=await page.evaluate(()=>spoken.length);
   await page.keyboard.press('Alt+KeyN');
   await expect(page.locator('#controls-status')).toContainText('Showing 9');
+  await expect.poll(()=>readSpokenSince(nextStart)).toMatch(/Showing 9 to 11 of 11\..*1, Action 8\..*Alt plus U for previous/);
+  const repeatListStart=await page.evaluate(()=>spoken.length);
+  await page.keyboard.press('Alt+KeyR');
+  await expect.poll(()=>readSpokenSince(repeatListStart)).toMatch(/Showing 9 to 11 of 11\..*Action 8/);
+  const prevStart=await page.evaluate(()=>spoken.length);
   await page.keyboard.press('Alt+KeyU');
   await expect(page.locator('#controls-status')).toContainText('Showing 1');
+  await expect.poll(()=>readSpokenSince(prevStart)).toMatch(/Showing 1 to 8 of 11\..*Upload assignment/);
   await page.keyboard.press('Alt+Digit1');
   await expect(page.locator('#proposal')).toBeVisible();
   await page.keyboard.press('Alt+KeyZ');

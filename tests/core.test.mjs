@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validatePlan,compareSnapshots,demoPlan} from '../extension/core.js';
+import {validatePlan,compareSnapshots,demoPlan,selectPageControls} from '../extension/core.js';
 import {generatePlan,validateRequest} from '../server/provider.mjs';
 import {readConfig} from '../server/config.mjs';
 const snapshot={title:'Course',url:'https://example.org',text:'Assignment',elements:[{id:'e1',name:'Upload assignment',disabled:false}],focus:null};
@@ -76,4 +76,23 @@ test('Gemini rejects blocked, truncated, empty, invalid JSON and invented target
 });
 test('Gemini missing configuration identifies the correct environment variables',async()=>{
   await assert.rejects(generatePlan({goal:'x',snapshot},readConfig({})),/GEMINI_API_KEY and GEMINI_MODEL/);
+});
+test('selectPageControls Main content links & items skips nav clutter and deduplicates repeated thumbnails and action menus',()=>{
+  const ytSnap={elements:[
+    {id:'nav1',name:'Home',tag:'a',role:'link',href:'https://youtube.com/',inNav:true,inMain:false},
+    {id:'nav2',name:'Subscriptions',tag:'a',role:'link',href:'https://youtube.com/feed/subscriptions',inNav:true,inMain:false},
+    {id:'v1-thumb',name:'2:28',tag:'a',role:'link',href:'https://youtube.com/watch?v=abc',inNav:false,inMain:true},
+    {id:'v1-title',name:'How do visually impaired people browse websites!?',tag:'a',role:'link',href:'https://youtube.com/watch?v=abc#t=0',inNav:false,inMain:true,inHeading:true},
+    {id:'m1',name:'Action menu',tag:'button',role:'button',inNav:false,inMain:true},
+    {id:'v2-thumb',name:'Unnamed control',tag:'a',role:'link',href:'https://youtube.com/watch?v=def',inNav:false,inMain:true},
+    {id:'v2-title',name:'Browsing the Internet for the Visually Impaired',tag:'a',role:'link',href:'https://youtube.com/watch?v=def',inNav:false,inMain:true,inHeading:true},
+    {id:'m2',name:'Action menu',tag:'button',role:'button',inNav:false,inMain:true},
+    {id:'dis',name:'Disabled action',tag:'button',role:'button',disabled:true,inNav:false,inMain:true}
+  ]};
+  const items=selectPageControls(ytSnap,{view:'items'});
+  assert.equal(items.scope,'Main content links & items');
+  assert.deepEqual(items.matches.map(e=>e.id),['v1-title','v2-title']);
+  const searched=selectPageControls(ytSnap,{view:'items',query:'subscriptions'});
+  assert.equal(searched.scope,'Searching all detected controls');
+  assert.deepEqual(searched.matches.map(e=>e.id),['nav2']);
 });

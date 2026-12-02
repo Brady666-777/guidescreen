@@ -2,6 +2,8 @@ const clean=value=>String(value || '').replace(/\s+/g,' ').trim();
 const speakShortcut=key=>String(key || '')
   .replace(/\bCtrl(?=\+|$)/gi,'Control')
   .replace(/\bEsc(?=\+|$)/gi,'Escape')
+  .replace(/\bPageUp\b/g,'Page Up')
+  .replace(/\bPageDown\b/g,'Page Down')
   .replaceAll('+',' plus ');
 export function describeFocus(el){
   if(!el?.matches?.('button,input,textarea,select,summary,a[href],[role=button],[role=checkbox],[tabindex]'))return '';

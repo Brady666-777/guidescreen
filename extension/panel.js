@@ -1,10 +1,10 @@
 import {installFocusSpeech} from './focus-speech.js';
 import {installTaskLayout} from './task-layout.js';
 import {installEmailTask} from './email-task.js';
-import {validatePlan, demoPlan, compareSnapshots} from './core.js';
-import {readPageSnapshot} from './page-access.js';
+import {validatePlan, demoPlan, compareSnapshots, selectPageControls} from './core.js';
+import {readPageSnapshot, scrollPage} from './page-access.js';
 import {SEARCH_ORIGIN,searchURL,waitForSearch} from './search.js';
-import {createReader,voiceCommand,formatForSpeech,planAdvice,selectionAdvice} from './speech.js';
+import {createReader,voiceCommand,formatForSpeech,planAdvice,controlsAdvice,selectionAdvice} from './speech.js';
 import {optionalScreenshot} from './capture.js';
 import {installSidebarFocus} from './focus.js';
 import {installShortcuts} from './shortcuts.js';
@@ -207,26 +207,15 @@ $('list-fields').addEventListener('click',async()=>{
   finally{if(run===revision){setBusy(false);($('fields').querySelector('button:not(:disabled)') || $('list-fields')).focus();}}
 });
 let controlsPage=0;
-function renderPageControls(){
-  const query=$('controls-filter').value.trim().toLowerCase();
-  const controls=(snapshot?.elements || []).filter(e=>e.kind!=='content' && !e.textInput && (['button','a','summary'].includes(e.tag) || ['button','link','option'].includes(e.role) || (e.tag==='input' && ['submit','button','image','checkbox','radio'].includes(e.type))));
-  const view=$('controls-view').value;
-  const isLink=e=>e.tag==='a' || e.role==='link';
-  let pool=controls;
-  let scope='All detected controls';
-  if(view==='suggested' && !query){
-    pool=controls.filter(e=>!e.disabled && e.name!=='Unnamed control' && !isLink(e));
-    if(snapshot?.controlScope){pool=pool.filter(e=>e.dialogId===snapshot.controlScope.id);scope='Current dialog: '+snapshot.controlScope.label;}
-    else scope='Main page buttons';
-  }else if(view==='buttons'){pool=controls.filter(e=>!isLink(e));scope='All page buttons';}
-  else if(view==='links'){pool=controls.filter(isLink);scope='Page links';}
-  else if(query)scope='Searching all detected controls';
-  const matches=pool.filter(e=>e.name.toLowerCase().includes(query));
+function renderPageControls({updateSpeech=true}={}){
+  const {scope,matches}=selectPageControls(snapshot,{view:$('controls-view').value,query:$('controls-filter').value});
   const size=8;controlsPage=Math.min(controlsPage,Math.max(0,Math.ceil(matches.length/size)-1));
   const shown=matches.slice(controlsPage*size,(controlsPage+1)*size);
   $('page-controls').replaceChildren();
   shown.forEach((target,i)=>{
-    const button=document.createElement('button');button.textContent=target.name+' ('+target.role+')'+(target.disabled?' — disabled':'');button.disabled=target.disabled;
+    const button=document.createElement('button');
+    button.textContent=`Alt+${i+1} — ${target.name} (${target.role})${target.disabled?' — disabled':''}`;
+    button.disabled=target.disabled;
     button.dataset.targetId=target.id;
     button.setAttribute('aria-keyshortcuts',`Alt+${i+1}`);
     button.addEventListener('focus',()=>previewTarget(target));
@@ -235,24 +224,38 @@ function renderPageControls(){
   });
   $('controls-prev').hidden=controlsPage===0;$('controls-next').hidden=(controlsPage+1)*size>=matches.length;
   $('controls-status').textContent=scope+'. '+(matches.length?'Showing '+(controlsPage*size+1)+'–'+(controlsPage*size+shown.length)+' of '+matches.length+'.':'No matching controls. Try another view or search by name.')+(snapshot?.truncated?' Some page targets may be missing.':'');
+  const advice=controlsAdvice({scope,shown,start:controlsPage*size+1,total:matches.length,hasPrev:!$('controls-prev').hidden,hasNext:!$('controls-next').hidden,truncated:!!snapshot?.truncated});
+  if(updateSpeech)spokenPlan=advice;
+  return {scope,matches,shown,advice};
 }
-function resetControls(){controlsPage=0;clearProposal();renderPageControls();}
-$('controls-filter').addEventListener('input',resetControls);
-$('controls-view').addEventListener('change',resetControls);
-for(const [id,delta] of [['controls-prev',-1],['controls-next',1]])$(id).addEventListener('click',()=>{clearProposal();controlsPage+=delta;renderPageControls();($('page-controls').querySelector('button:not(:disabled)') || $('controls-filter')).focus();});
+function resetControls(){controlsPage=0;clearProposal();return renderPageControls();}
+$('controls-filter').addEventListener('input',()=>resetControls());
+$('controls-filter').addEventListener('keydown',e=>{
+  if(e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.key!=='ArrowDown')return;
+  const first=$('page-controls').querySelector('button:not(:disabled)');
+  if(first){e.preventDefault();first.focus();}
+});
+$('controls-view').addEventListener('change',()=>{const {advice}=resetControls();queueMicrotask(()=>say(advice));});
+for(const [id,delta] of [['controls-prev',-1],['controls-next',1]])$(id).addEventListener('click',()=>{
+  clearProposal();controlsPage+=delta;
+  const {advice}=renderPageControls();
+  ($('page-controls').querySelector('button:not(:disabled)') || $('controls-filter')).focus();
+  say(advice);
+});
 async function findPageControls({filter=''}={}){
   controller?.abort();const run=++revision;clearPlan();setBusy(true);
   try{
     const tab=await currentTab(),next=await readPage(tab);
     if(run!==revision)return;
     if((await currentTab()).id!==tab.id)throw Error('The tab changed. Find page controls again.');
-    snapshot=next;boundTab=tab.id;controlsPage=0;$('controls-filter').value=filter;renderPageControls();
-    const shownCount=$('page-controls').children.length;
-    const pickHint=shownCount?`Press ${shownCount===1?'Alt+1':`Alt+1 through Alt+${shownCount}`} or Tab to a control and Enter to select, then Alt+C to confirm.`:'Try another view or search by name.';
+    snapshot=next;boundTab=tab.id;controlsPage=0;$('controls-filter').value=filter;
+    const {shown,advice}=renderPageControls();
+    const pickHint=shown.length?`Press ${shown.length===1?'Alt+1':`Alt+1 through Alt+${shown.length}`}, Down Arrow, or Tab to select, then Alt+C to confirm.`:'Try another view or search by name.';
     const pageHint=!$('controls-next').hidden?' Press Alt+N for more controls.':'';
-    status(`${$('controls-status').textContent} No AI request was sent. Focus is in the filter box. Type to filter. ${pickHint}${pageHint}`);
-  }catch(error){if(run===revision)status(error.message);}
-  finally{if(run===revision){setBusy(false);$('controls-filter').focus();}}
+    setBusy(false);$('controls-filter').focus();
+    status(`${$('controls-status').textContent} No AI request was sent. Focus is in the filter box. Type to filter. ${pickHint}${pageHint}`,advice);
+  }catch(error){if(run===revision){setBusy(false);$('controls-filter').focus();status(error.message);}}
+  finally{if(run===revision && busy){setBusy(false);$('controls-filter').focus();}}
 }
 $('list-controls').addEventListener('click',()=>findPageControls());
 $('read-page-text').addEventListener('click',async()=>{
@@ -276,7 +279,7 @@ $('read-page-text').addEventListener('click',async()=>{
 });
 function setBusy(value) {
   busy = value;
-  for (const id of ['analyze','refresh','focus','click','prepare-search','confirm-search','list-fields','list-controls','controls-filter','controls-view','controls-prev','controls-next','fill-field','read-page-text']) $(id).disabled = value;
+  for (const id of ['analyze','refresh','focus','click','prepare-search','confirm-search','list-fields','list-controls','controls-filter','controls-view','controls-prev','controls-next','fill-field','read-page-text','scroll-up','scroll-down']) $(id).disabled = value;
   $('choices').inert = value;
   $('fields').inert=value;$('page-controls').inert=value;
   if(!value)queueMicrotask(()=>emailTask?.checkSite());
@@ -286,6 +289,25 @@ async function currentTab() {
   if (!tab?.id) throw new Error('No active page found.');
   return tab;
 }
+let scrolling=false;
+async function scrollActivePage(direction) {
+  if (busy || scrolling) return;
+  scrolling=true;
+  try {
+    const tab=await currentTab();
+    const result=await scrollPage(tab,direction);
+    if (snapshot && boundTab===tab.id) {
+      snapshot.scroll={y:result.y,maxY:result.maxY,percent:result.percent,atTop:result.atTop,atBottom:result.atBottom};
+      const base=$('context').textContent.replace(/ · Scrolled \d+%/,'');
+      if (base) $('context').textContent=result.percent>0?`${base} · Scrolled ${result.percent}%`:base;
+    }
+    record('scroll',{direction,percent:result.percent,moved:result.moved});
+    status(result.message);
+  } catch(error) { status(error.message); }
+  finally { scrolling=false; }
+}
+$('scroll-up').addEventListener('click',()=>scrollActivePage('up'));
+$('scroll-down').addEventListener('click',()=>scrollActivePage('down'));
 async function readPage(tab) {
   return readPageSnapshot(tab);
 }
@@ -435,7 +457,7 @@ async function analyze({allowScreenshot=true}={}) {
     const next = await readPage(tab);
     if (run !== revision) return;
     snapshot = next; boundTab = tab.id;
-    $('context').textContent = `${snapshot.title} · Keyboard focus: ${snapshot.focus?.name || 'No focused control'}${snapshot.truncated ? ' · Targets limited to 250; main content is prioritized' : ''}`;
+    $('context').textContent = `${snapshot.title} · Keyboard focus: ${snapshot.focus?.name || 'No focused control'}${snapshot.scroll?.percent > 0 ? ` · Scrolled ${snapshot.scroll.percent}%` : ''}${snapshot.truncated ? ' · Targets limited to 250; main content is prioritized' : ''}`;
     const change = compareSnapshots(previous,snapshot);
     let plan,captureWarning='';
     if ($('mode').value === 'demo') plan = demoPlan(goal,snapshot);
@@ -512,7 +534,7 @@ async function act(action) {
       if(action==='click' && !local && $('continue-reading').checked && (after.url!==before.url || after.text!==before.text)){
         await analyze({allowScreenshot:false});return;
       }
-      $('context').textContent = `${after.title} · Keyboard focus: ${after.focus?.name || 'No focused control'}`;
+      $('context').textContent = `${after.title} · Keyboard focus: ${after.focus?.name || 'No focused control'}${after.scroll?.percent > 0 ? ` · Scrolled ${after.scroll.percent}%` : ''}`;
       status(`${result.message} ${compareSnapshots(before,after)} ${local?'Press Alt+L to find page controls and continue without AI.':'Press Alt+G to check the page again or Alt+A to analyze for new suggestions.'}`);
     } catch {if (run === revision) status(`${result.message} Could not inspect the new page. Switch to it, press Alt+Shift+G, and press Alt+A to analyze again.`);}
   } catch(error) { if(run === revision) {pageEntryMode=false;clearPlan();status(error.message);$('stop').focus();record('action_error');} }
@@ -552,6 +574,7 @@ function installOptionListKeys(list,exitTarget){
 }
 installOptionListKeys($('choices'),()=>$('refresh'));
 installOptionListKeys($('fields'),()=>$('list-fields'));
+installOptionListKeys($('page-controls'),()=>$('controls-filter'));
 document.addEventListener('keydown',e=>{
   if(e.isComposing)return;
   if(e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey){
@@ -640,6 +663,7 @@ else $('voice').addEventListener('click',()=>{
     if(command.kind==='repeat'){say(spokenPlan || formatForSpeech('Analyze a page first with Alt+A, or press Alt+Q to enter a search or question.'),true);return;}
     if(command.kind==='cancel'){stop();return;}
     if(busy){status('Analysis in progress. Please wait.');return;}
+    if(command.kind==='scroll'){scrollActivePage(command.direction);return;}
     if(emailTask.active || emailTask.offering){
       if(command.kind==='choose')emailTask.choose(command.index);
       else if(command.kind==='confirm')emailTask.confirm()?.click();
@@ -648,7 +672,11 @@ else $('voice').addEventListener('click',()=>{
     }
     if(command.kind==='choose'){
       const option=displayOptions[command.index];
-      if(option)choose(option);else status(displayOptions.length?`Option not found. Choose a number from 1 to ${displayOptions.length}, or press Alt+1 through Alt+${Math.min(displayOptions.length,9)}.`:'No options are available yet. Press Alt+A to analyze this page first.');return;
+      if(option){choose(option);return;}
+      const task=$('current-task')?.dataset.task;
+      if(task==='controls'){const btn=$('page-controls').children[command.index];if(btn && !btn.disabled){btn.click();return;}}
+      if(task==='fields'){const btn=$('fields').children[command.index];if(btn && !btn.disabled){btn.click();return;}}
+      status(displayOptions.length?`Option not found. Choose a number from 1 to ${displayOptions.length}, or press Alt+1 through Alt+${Math.min(displayOptions.length,9)}.`:'No options are available yet. Press Alt+A to analyze this page or Alt+L to list controls.');return;
     }
     if(command.kind==='confirm'){
       if(pendingSearch)confirmSearch();

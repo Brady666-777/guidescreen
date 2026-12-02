@@ -710,3 +710,70 @@ test('address input outside a form exposes suggestions and nearby Search without
  const suggestion=s.elements.find(e=>e.role==='option');assert.ok(suggestion);
  const clicked=await send({kind:'act',action:'click',target:suggestion,documentId:s.documentId,snapshotId:s.snapshotId,url:s.url});assert.equal(clicked.ok,true);assert.equal(await page.locator('input').inputValue(),'123 Example Street');assert.equal(await page.evaluate(()=>clicks),0);
 });
+
+test('page scroll controls move viewport and scrolled snapshots prioritize visible controls and text',async({page})=>{
+  await page.setViewportSize({width:900,height:600});
+  const topButtons=Array.from({length:260},(_,i)=>`<button style="display:block;height:28px;margin:4px 0">Top Item ${i}</button>`).join('');
+  const lowerButtons=Array.from({length:8},(_,i)=>`<button style="display:block;height:32px;margin:6px 0">Lower Deal ${i}</button>`).join('');
+  await page.route('https://scroll.test/**',r=>r.fulfill({
+    body:`<main><h1>Tall Catalog</h1><p>Opening banner text at the very top of the page.</p>${topButtons}<section id="lower"><h2>Lower Clearance Section</h2><p>Special lower section pricing: Asus Zenbook discounted to 799 dollars.</p>${lowerButtons}</section></main>`,
+    contentType:'text/html'
+  }));
+  await page.goto('https://scroll.test/');
+  await page.evaluate(()=>{globalThis.chrome={runtime:{id:'test',onMessage:{addListener:fn=>globalThis.listener=fn}}};});
+  await page.addScriptTag({path:fileURLToPath(new URL('../extension/content.js',import.meta.url))});
+  const send=request=>page.evaluate(request=>new Promise(resolve=>listener({scope:'guidescreen',...request},{id:'test'},resolve)),request);
+
+  const topSnap=(await send({kind:'snapshot'})).result;
+  assert.equal(topSnap.scroll.percent,0);
+  assert.equal(topSnap.scroll.atTop,true);
+  assert.ok(!topSnap.pageContent.text.startsWith('[Current scrolled view'));
+  assert.equal(topSnap.elements.some(e=>e.name==='Lower Deal 0'),false);
+
+  const upAtTop=(await send({kind:'scroll',direction:'up'})).result;
+  assert.equal(upAtTop.moved,false);
+  assert.equal(upAtTop.atTop,true);
+  assert.match(upAtTop.message,/Already at the top/);
+
+  const firstDown=(await send({kind:'scroll',direction:'down'})).result;
+  assert.equal(firstDown.moved,true);
+  assert.ok(firstDown.y > 0);
+  assert.ok(firstDown.percent > 0);
+
+  const toBottom=(await send({kind:'scroll',direction:'bottom'})).result;
+  assert.equal(toBottom.atBottom,true);
+  assert.equal(toBottom.percent,100);
+
+  const scrolledSnap=(await send({kind:'snapshot'})).result;
+  assert.equal(scrolledSnap.scroll.percent,100);
+  assert.equal(scrolledSnap.scroll.atBottom,true);
+  assert.ok(scrolledSnap.elements.some(e=>e.name==='Lower Deal 0'));
+  assert.ok(scrolledSnap.elements.some(e=>e.name==='Lower Deal 7'));
+  assert.match(scrolledSnap.pageContent.text,/^\[Current scrolled view \u2014 100% down the page\]/);
+  assert.ok(scrolledSnap.pageContent.text.includes('Asus Zenbook discounted to 799 dollars'));
+  assert.match(scrolledSnap.text,/^\[Current scrolled view \u2014 100% down the page\]/);
+
+  const backUp=(await send({kind:'scroll',direction:'up'})).result;
+  assert.equal(backUp.moved,true);
+  assert.ok(backUp.y < toBottom.y);
+});
+
+test('content.js tags nav vs main content and heading links for deduplicated Main content links & items',async({page})=>{
+  await page.route('https://video-list.test/**',r=>r.fulfill({
+    body:`<header><a href="https://video-list.test/">Home</a><a href="https://video-list.test/shorts">Shorts</a></header><nav><a href="https://video-list.test/subs">Subscriptions</a></nav><main><div><a href="https://video-list.test/watch?v=1">1:45</a><h3><a href="https://video-list.test/watch?v=1">How do visually impaired people browse websites!?</a></h3><button aria-label="Action menu">...</button></div><div><a href="https://video-list.test/watch?v=2">2:28</a><h3><a href="https://video-list.test/watch?v=2">Browsing the Internet for the Visually Impaired</a></h3><button aria-label="Action menu">...</button></div></main>`,
+    contentType:'text/html'
+  }));
+  await page.goto('https://video-list.test/');
+  await page.evaluate(()=>{globalThis.chrome={runtime:{id:'test',onMessage:{addListener:fn=>globalThis.listener=fn}}};});
+  await page.addScriptTag({path:fileURLToPath(new URL('../extension/content.js',import.meta.url))});
+  const snap=(await page.evaluate(()=>new Promise(resolve=>listener({scope:'guidescreen',kind:'snapshot'},{id:'test'},resolve)))).result;
+  const home=snap.elements.find(e=>e.name==='Home');
+  const subs=snap.elements.find(e=>e.name==='Subscriptions');
+  const video2=snap.elements.find(e=>e.name==='Browsing the Internet for the Visually Impaired');
+  assert.equal(home.inNav,true);assert.equal(home.inMain,false);
+  assert.equal(subs.inNav,true);assert.equal(subs.inMain,false);
+  assert.equal(video2.inNav,false);assert.equal(video2.inMain,true);assert.equal(video2.inHeading,true);
+  const {selectPageControls}=await import('../extension/core.js');
+  const {matches}=selectPageControls(snap,{view:'items'});
+  assert.deepEqual(matches.map(e=>e.name),['How do visually impaired people browse websites!?','Browsing the Internet for the Visually Impaired']);
+});

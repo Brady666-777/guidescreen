@@ -3,6 +3,8 @@ export function formatForSpeech(text) {
   return String(text)
     .replace(/\bCtrl(?=\+|\s|$)/g,'Control')
     .replace(/\bEsc(?=\s|$|[.,!?])/g,'Escape')
+    .replace(/\bPageUp\b/g,'Page Up')
+    .replace(/\bPageDown\b/g,'Page Down')
     .replace(/\b(Control|Alt|Shift)\+(?=[A-Za-z0-9])/g,'$1 plus ');
 }
 
@@ -20,6 +22,23 @@ export function planAdvice({summary,options,results=[],elements=[],voiceAvailabl
       :'Press Alt+1 through Alt+9 for the first nine options, or Tab to Next steps, browse with Up and Down Arrow, and press Enter.';
   const voiceHint=voiceAvailable?' You can also press Alt+V to speak and say choose one.':'';
   return formatForSpeech(`${summary}\n${options.length===1?'Next step':'Next steps'}: ${next}. ${countNote}${selectHint}${voiceHint} Press Control+Space to pause reading, Alt+S to stop reading, Alt+Q for the search box, or Alt+K for shortcut help.`);
+}
+
+export function controlsAdvice({scope='Main content links & items',shown=[],start=1,total=0,hasPrev=false,hasNext=false,truncated=false}) {
+  if(!shown.length){
+    return formatForSpeech(`${scope}. No matching controls. Try another view or search by name. Press Alt+R to read again, or Alt+K for shortcut help.`);
+  }
+  const end=start+shown.length-1;
+  const items=shown.map((item,i)=>`${i+1}, ${item.name}`).join('. ');
+  const pickHint=shown.length===1
+    ?'Press Alt+1 to select it'
+    :`Press Alt+1 through Alt+${shown.length} to select an item`;
+  const pageParts=[];
+  if(hasNext)pageParts.push('Alt+N for more');
+  if(hasPrev)pageParts.push('Alt+U for previous');
+  const pageHint=pageParts.length?`, ${pageParts.join(' or ')}`:'';
+  const truncNote=truncated?' Some lower items may need Alt+PageDown then Alt+L.':'';
+  return formatForSpeech(`${scope}. Showing ${start} to ${end} of ${total}. ${items}. ${pickHint}${pageHint}, Up and Down Arrow to browse, or Alt+R to read this list again.${truncNote}`);
 }
 
 export function selectionAdvice({selected,option,region=null,canFill=false,focusDisabled=false,clickLabel='Confirm this step',explanation='',voiceAvailable=true}) {
@@ -51,12 +70,14 @@ export function voiceCommand(text) {
   if(/^(help|shortcuts|keyboard shortcuts|read shortcuts|shortcut help|keyboard help|show (?:me )?(?:the )?(?:help|shortcuts)|what are (?:the )?shortcuts)$/.test(value))return {kind:'help',query:''};
   const help=value.match(/^(?:how do i|how can i|what(?:'s| is) the shortcut (?:for|to))\s+(.+)$/);
   if(help){const query=help[1].replace(/\b(?:this|the|an?|my)\b/g,' ').replace(/\s+/g,' ').trim();
-    if(/^(send|compose|read|review) (email|draft|entire email)$/.test(query) || /^(search|search web|analyze page|analyse page|read page|stop reading|pause reading|find fields|find controls|open guidescreen)$/.test(query))return {kind:'help',query:query==='read email'?'read entire email':query.replace('analyse','analyze')};
+    if(/^(send|compose|read|review) (email|draft|entire email)$/.test(query) || /^(search|search web|analyze page|analyse page|read page|stop reading|pause reading|find fields|find controls|open guidescreen|scroll up|scroll down)$/.test(query))return {kind:'help',query:query==='read email'?'read entire email':query.replace('analyse','analyze')};
   }
   const commands={'停止':'stop','停止朗读':'stop','stop':'stop','暂停':'pause','pause':'pause','继续朗读':'resume','resume':'resume','重听':'repeat','再读一遍':'repeat','repeat':'repeat','确认':'confirm','确认打开':'confirm','confirm':'confirm','取消':'cancel','cancel':'cancel','分析当前页面':'analyze','读这个页面':'analyze'};
   if(commands[value])return {kind:commands[value]};
   const english={'read this page':'analyze','analyze this page':'analyze','analyse this page':'analyze','stop reading':'stop','pause reading':'pause','resume reading':'resume','read again':'repeat','repeat summary':'repeat','confirm search':'confirm','confirm opening':'confirm'};
   if(english[value])return {kind:english[value]};
+  if(/^(scroll down|page down|scroll page down|向下滚动|往下翻)$/.test(value))return {kind:'scroll',direction:'down'};
+  if(/^(scroll up|page up|scroll page up|向上滚动|往上翻)$/.test(value))return {kind:'scroll',direction:'up'};
   const choice=value.match(/^(?:choose|select|option)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})$/);
   if(choice)return {kind:'choose',index:/^\d+$/.test(choice[1])?Number(choice[1])-1:['one','two','three','four','five','six','seven','eight','nine','ten'].indexOf(choice[1])};
   const match=value.match(/^(?:选择|选|第|option\s*)([一二三四五六七八九十]|\d{1,2})(?:个|项)?$/);

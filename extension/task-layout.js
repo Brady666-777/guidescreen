@@ -14,7 +14,7 @@ export function installTaskLayout(root=document){
   groups.page=root.createElement('div');groups.page.append(section('summary-title'),section('choices-title'));
   const names={search:'Search or ask a question',email:'Email',fields:'Enter text on a webpage',controls:'Explore page controls',page:'Read this page'};
   const quick=root.createElement('div');quick.className='row';quick.id='quick-controls';
-  quick.append($('open-commands'),$('pause-read'),$('stop-read'),$('stop'),$('return-page'));
+  quick.append($('open-commands'),$('scroll-up'),$('scroll-down'),$('pause-read'),$('stop-read'),$('stop'),$('return-page'));
   help.append(section('welcome-message'),section('shortcut-status'));
   $('setup').append(section('keep-focus'),section('auto-read'));
   for(const group of Object.values(groups))tools.append(group);

@@ -20,6 +20,14 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
 
 // Browser-scoped confirmation works even when keyboard focus is on the page.
 chrome.commands?.onCommand.addListener(async(command,tab)=>{
+  if(command==='focus-guidescreen'){
+    // Open directly from the browser shortcut's user gesture.
+    try{
+      await chrome.sidePanel.open({windowId:tab.windowId});
+      await chrome.runtime.sendMessage({kind:command,windowId:tab.windowId});
+    }catch{/* A newly opened panel uses its initial focus. */}
+    return;
+  }
   if(!['confirm-guide-step','analyze-page'].includes(command))return;
   try{
     const windowId=(typeof tab?.windowId==='number' && tab.windowId>=0)?tab.windowId:(await chrome.windows.getLastFocused()).id;

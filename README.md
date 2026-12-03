@@ -60,6 +60,7 @@ If microphone access is denied, choose **Enable microphone**, allow access in th
 | Action | Shortcut or control |
 |---|---|
 | Open GuideScreen | Alt+Shift+G |
+| Return focus to GuideScreen | Alt+Shift+F |
 | Move through sidebar controls | Tab / Shift+Tab |
 | Select suggestion 1-9 | Left Alt + number-row 1-9; physical numpad codes are also recognized |
 | Browse suggestions | Up / Down Arrow; Home / End for boundaries |

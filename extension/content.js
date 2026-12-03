@@ -370,6 +370,15 @@
       el.dispatchEvent(new Event('input',{bubbles:true,composed:true}));
       el.dispatchEvent(new Event('change',{bubbles:true}));
       await new Promise(resolve=>setTimeout(resolve,150));
+      // Wait for delayed autocomplete only on fields advertising suggestions.
+      if(el.matches('[role=combobox],[aria-autocomplete],[aria-controls],[aria-owns]')){
+        const deadline=Date.now()+1800;
+        while(el.isConnected && Date.now()<deadline){
+          const lists=(el.getAttribute('aria-controls') || el.getAttribute('aria-owns') || '').split(/\s+/).map(id=>document.getElementById(id)).filter(Boolean);
+          if(lists.some(list=>[...list.querySelectorAll('[role=option]')].some(visible)))break;
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }
+      }
       if(!el.isConnected || (dropdown?el.selectedIndex!==request.optionIndex:(rich?el.innerText.replace(/\r\n/g,'\n'):el.value)!==request.text))throw new Error('The webpage changed or rejected the value. Refresh the field list and check the page, or use manual entry.');
       const form=el.form;
       let buttons=form?[...document.querySelectorAll('button,input')].filter(button=>button.form===form && ['submit','image'].includes(button.type) && visible(button) && !describe(button).disabled):[];

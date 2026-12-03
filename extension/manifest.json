@@ -28,7 +28,9 @@
   },
   "commands": {
     "analyze-page": {
-      "suggested_key": {"default": "Alt+A"},
+      "suggested_key": {
+        "default": "Alt+A"
+      },
       "description": "Analyze this page in the open GuideScreen sidebar"
     },
     "_execute_action": {
@@ -42,6 +44,12 @@
         "default": "Alt+C"
       },
       "description": "Confirm the current GuideScreen step (never sends email)"
+    },
+    "focus-guidescreen": {
+      "suggested_key": {
+        "default": "Alt+Shift+F"
+      },
+      "description": "Return keyboard focus to GuideScreen"
     }
   }
 }

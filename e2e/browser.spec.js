@@ -422,6 +422,13 @@ test('panel in Chrome: goal, keyboard options, explicit confirmation and status 
     await page.locator('#controls-view').selectOption('suggested');
     await page.keyboard.press('Alt+KeyL');
     await page.waitForFunction(()=>document.querySelector('#controls-status').textContent.includes('Current dialog: New Message'));
+    // A confirmed page action that leaves a modal open returns to its controls.
+    await page.locator('#page-controls button').first().click();
+    await page.locator('#click').click();
+    await expect(page.locator('#status')).toContainText('Page dialog: New Message');
+    await expect(page.locator('#page-controls button').first()).toBeFocused();
+    await expect(page.locator('#controls-view')).toHaveValue('items');
+
     assert.equal(await page.locator('#page-controls button').count(),8);
     assert.ok(!(await page.locator('#page-controls').innerText()).includes('Archive inbox'));
     await page.locator('#controls-next').click();

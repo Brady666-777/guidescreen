@@ -191,7 +191,7 @@ export function installShortcuts({confirm,cancel=()=>{},say=()=>{}}) {
       answer.textContent+=' Tip: If a shortcut like Alt+C is taken by Chrome or another extension, check chrome://extensions/shortcuts, or press Ctrl+Enter inside GuideScreen to confirm the current step.';
     }
     if(/\b(force focus|focus back|tab away|back to guidescreen|f6)\b/i.test(raw)){
-      answer.textContent+=' Tip: If keyboard focus leaves GuideScreen, press Shift+F6 or F6 in Chrome to move focus back into the sidebar without losing your task.';
+      answer.textContent+=' Tip: If keyboard focus leaves GuideScreen, press Alt+Shift+F to return to GuideScreen. If Chrome does not move focus, use Shift+F6 or F6 to reach the sidebar.';
     }
   }
   function render(){

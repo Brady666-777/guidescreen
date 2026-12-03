@@ -1,8 +1,25 @@
 # GuideScreen development log
 
-Updated: December 2, 2026 (America/Vancouver)
+Updated: December 3, 2026 (America/Vancouver)
 
 This log summarizes the work recorded in the development conversation and repository. Earlier work is grouped by milestone because precise implementation dates were not recorded for every change. Implemented behavior, automated validation, and live walkthrough results are distinguished below.
+
+## December 3, 2026 — visible reading speed and publication checkpoint
+
+- Moved the existing Reading speed label and selector beside Pause reading and Stop reading in the persistent quick controls. It no longer requires expanding Setup and preferences or Connection and voice settings.
+- Kept the same selector and settings handlers, preserving saved speed preferences and keyboard access.
+- Verified visibility with Setup collapsed across all five task layouts: search, email, controls, fields, and page reading. Both existing shortcut browser tests passed after the move.
+- This checkpoint publishes the reading-speed layout adjustment together with the focus recovery, delayed autocomplete, dialog handoff, and regression tests described below. Live Chrome popup-focus verification remains pending.
+- Untracked UI/demo archives, demo-video drafts, credentials, and generated reports remain outside this commit.
+
+## December 2, 2026 — sidebar focus recovery and page dialogs
+
+- Added a browser-level Alt+Shift+F command that opens the sidebar and requests focus restoration in the matching Chrome window. Missing shortcut assignments appear in the existing conflict notice.
+- Focus recovery remembers the sidebar control and text selection. It runs after GuideScreen fills and clicks, without a continuous focus-stealing timer. Explicit Return to webpage and manual field entry suppress automatic recovery.
+- After a click, an observed page dialog brings its controls into the current sidebar task, resets old filters, focuses the first available choice, and announces the dialog. Further actions still require explicit confirmation.
+- Fields advertising autocomplete now wait up to an additional 1.8 seconds for linked visible options, accommodating delayed address suggestions. Ordinary fields retain their existing short wait. Suggestions arriving later can still require Alt+L to refresh controls.
+- Validation: 38 existing unit tests plus the new recovery-command unit test passed; 21 targeted browser tests passed. The panel test was extended to assert dialog handoff and passed again. Tests cover selection preservation, opting out for manual page entry, delayed suggestions without submission, existing native dropdowns, and dialog control selection.
+- Limits: these are isolated browser fixtures and mocked extension APIs, not a live user-Chrome focus verification. Chrome can decline a window focus request; F6/Shift+F6 remains the fallback. Browser permission prompts, separate popup windows, and unsupported custom autocomplete structures are not mirrored. Reload the extension and refresh existing webpages to load the changes; the local service needs no restart.
 
 ## December 2, 2026 — development checkpoint
 

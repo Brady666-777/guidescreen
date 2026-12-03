@@ -12,9 +12,10 @@ const $ = id => document.getElementById(id);
 const taskLayout=installTaskLayout();
 let pageEntryMode=false;
 for(const event of ['focusin','pointerdown','keydown'])document.querySelector('main').addEventListener(event,()=>{pageEntryMode=false;},true);
-installSidebarFocus({root:document.querySelector('main'),enabled:()=>$('keep-focus').checked && !pageEntryMode,fallback:()=>$('choices').querySelector('button') || $('stop')});
+const sidebarFocus=installSidebarFocus({root:document.querySelector('main'),enabled:()=>$('keep-focus').checked && !pageEntryMode,fallback:()=>$('choices').querySelector('button') || $('stop')});
 $('keep-focus').addEventListener('change',()=>chrome.storage.local.set({keepFocus:$('keep-focus').checked}));
 $('return-page').addEventListener('click',async()=>{
+  pageEntryMode=true;
   reader.stop();recognition?.abort();
   try{
     const tab=await currentTab();
@@ -101,11 +102,12 @@ async function panelWindowId(){
   return null;
 }
 chrome.runtime?.onMessage?.addListener((message,sender,sendResponse)=>{
-  if(!['confirm-guide-step','analyze-page'].includes(message.kind) || sender.id!==chrome.runtime.id || sender.tab || !canSpeak())return;
+  if(!['confirm-guide-step','analyze-page','focus-guidescreen'].includes(message.kind) || sender.id!==chrome.runtime.id || sender.tab || !canSpeak())return;
   panelWindowId().then(windowId=>{
     if(windowId!==null && typeof message.windowId==='number' && message.windowId>=0 && windowId!==message.windowId)return;
     if(!canSpeak())return;
-    if(message.kind==='analyze-page'){if(!busy && !$('command-menu').open)analyze();}
+    if(message.kind==='focus-guidescreen'){pageEntryMode=false;const restored=sidebarFocus.restore({force:true});status(restored?'GuideScreen focused.':'Press F6 or Shift+F6 to move keyboard focus into GuideScreen.');}
+    else if(message.kind==='analyze-page'){if(!busy && !$('command-menu').open)analyze();}
     else sidebarShortcuts.confirmStep();
     sendResponse?.({ok:true});
   }).catch(()=>{});
@@ -172,7 +174,7 @@ $('fill-field').addEventListener('click',async()=>{
       status(`${result.message} Press Alt+F to find fields or Alt+A to analyze again.`);
     }
   }catch(error){if(run===revision){$('fill-status').textContent=error.message;status(error.message);}}
-  finally{if(run===revision){setBusy(false);$('fill-field').disabled=!(selected?.textInput || selected?.dropdown) || selected.type==='password' || selected.readOnly || selected.disabled;if($('form-actions').children.length)$('form-actions').querySelector('button')?.focus();else if(!$('field-editor').hidden)(selected?.dropdown?$('field-select'):$('field-text')).focus();else if($('proposal').hidden)$('list-fields').focus();}}
+  finally{if(run===revision){setBusy(false);$('fill-field').disabled=!(selected?.textInput || selected?.dropdown) || selected.type==='password' || selected.readOnly || selected.disabled;if($('form-actions').children.length)$('form-actions').querySelector('button')?.focus();else if(!$('field-editor').hidden)(selected?.dropdown?$('field-select'):$('field-text')).focus();else if($('proposal').hidden)$('list-fields').focus();sidebarFocus.restore();}}
 });
 function clearPlan({preserveTyping=false}={}) { emailTask?.pause(); if(!preserveTyping || !typingEcho)reader.stop();spokenPlan='';displayOptions=[];clearProposal(); $('choices').replaceChildren();$('fields').replaceChildren();$('fields-status').textContent='Find fields to refresh the list.';$('page-controls').replaceChildren();$('controls-prev').hidden=true;$('controls-next').hidden=true;$('controls-filters').hidden=true;$('controls-status').textContent='Find controls to refresh the list.'; pendingSearch=null; $('search-proposal').hidden=true; }
 function renderFields(){
@@ -588,6 +590,14 @@ async function act(action) {
       const after = await readPage(tab);
       if (run !== revision) return;
       snapshot = after;
+      if(after.controlScope){
+        $('controls-filter').value='';$('controls-view').value='items';controlsPage=0;
+        renderPageControls();setBusy(false);taskLayout.activate('controls');
+        $('page-controls').querySelector('button:not(:disabled)')?.focus();
+        sidebarFocus.restore();
+        status('Page dialog: '+after.controlScope.label+'. Choose a control in GuideScreen, then confirm with Alt+C. No further action was taken.');
+        return;
+      }
       if(local)renderPageControls();
       if(action==='click' && !local && $('continue-reading').checked && (after.url!==before.url || after.text!==before.text)){
         await analyze({allowScreenshot:false});return;
@@ -596,7 +606,7 @@ async function act(action) {
       status(`${result.message} ${compareSnapshots(before,after)} ${local?'Press Alt+L to find page controls and continue without AI.':'Press Alt+G to check the page again or Alt+A to analyze for new suggestions.'}`);
     } catch {if (run === revision) status(`${result.message} Could not inspect the new page. Switch to it, press Alt+Shift+G, and press Alt+A to analyze again.`);}
   } catch(error) { if(run === revision) {pageEntryMode=false;clearPlan();status(error.message);$('stop').focus();record('action_error');} }
-  finally {if (run === revision) setBusy(false);}
+  finally {if (run === revision){setBusy(false);if(action!=='focus')sidebarFocus.restore();}}
 }
 function stop({silent=false}={}) {revision++;controller?.abort();recognition?.abort();clearPlan();setBusy(false);if(!silent)status('Stopped pending steps. Actions already completed remain in place.');record('stop');}
 $('goal-form').addEventListener('submit',e=>{e.preventDefault();analyze();});
@@ -793,9 +803,9 @@ await emailTask.checkSite();
 if(startupGreeting){say('');startupGreeting='';}
 await updateAccessStatus().catch(()=>{});
 chrome.commands?.getAll?.().then(commands=>{
-  const missing=(commands || []).filter(c=>['confirm-guide-step','analyze-page'].includes(c.name) && !c.shortcut);
+  const missing=(commands || []).filter(c=>['confirm-guide-step','analyze-page','focus-guidescreen'].includes(c.name) && !c.shortcut);
   if(!missing.length)return;
-  const names=missing.map(c=>c.name==='confirm-guide-step'?'Alt+C (Confirm step)':'Alt+A (Analyze page)').join(' and ');
+  const names=missing.map(c=>c.name==='confirm-guide-step'?'Alt+C (Confirm step)':c.name==='focus-guidescreen'?'Alt+Shift+F (Return to GuideScreen)':'Alt+A (Analyze page)').join(' and ');
   $('shortcut-status').textContent=`Chrome did not assign ${names} (another extension may be using it). Check chrome://extensions/shortcuts, or use Ctrl+Enter inside GuideScreen to confirm steps.`;
 }).catch(()=>{});
 if(settings.mode)$('mode').value=settings.mode;
